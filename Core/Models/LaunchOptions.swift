@@ -10,11 +10,23 @@ struct LaunchOptions: Codable, Hashable {
     var wantsJit: Bool
     var gameDirectoryName: String
 
-    /// 渲染后端选择（策略层在 T03 实现）。
+    // Batch A 增量字段
+    var resolution: Int = 0
+    var fullscreen: Bool = false
+    var jvmTuningPreset: String = "balanced"
+
+    /// 渲染后端选择（策略层在后续批次实现）。
     enum RendererChoice: String, Codable, CaseIterable, Hashable {
         case automatic
         case metalGL
         case metalVulkan
+    }
+
+    /// JVM 调优预设（独立设计）。
+    enum TuningPreset: String, Codable, CaseIterable, Hashable {
+        case balanced
+        case lowMemory
+        case highPerformance
     }
 
     /// 默认参数：D2 主流档的中等堆配置。

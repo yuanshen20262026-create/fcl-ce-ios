@@ -9,6 +9,9 @@ final class ProfileStore: ObservableObject {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
+    /// 会话级列表快照缓存（V-15）：仅内存态，不落盘。
+    private var sessionSnapshot: [LauncherProfile] = []
+
     init(location: URL = Paths.profilesIndex) {
         self.location = location
         let enc = JSONEncoder()
@@ -19,9 +22,18 @@ final class ProfileStore: ObservableObject {
         self.encoder = enc
         self.decoder = dec
         loadSilently()
+        refreshSnapshot()
     }
 
     func list() -> [LauncherProfile] { all }
+
+    /// 收藏置顶 + 标题排序的列表（V-01/V-11）。
+    func sortedForDisplay() -> [LauncherProfile] {
+        all.sorted { lhs, rhs in
+            if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+    }
 
     func save(_ profile: LauncherProfile) throws {
         guard profile.passesBasicValidation() else {
@@ -33,11 +45,35 @@ final class ProfileStore: ObservableObject {
             all.append(profile)
         }
         try persist()
+        refreshSnapshot()
     }
 
     func delete(identifier: String) throws {
         all.removeAll { $0.identifier == identifier }
         try persist()
+        refreshSnapshot()
+    }
+
+    /// 切换收藏置顶。
+    func toggleFavorite(identifier: String) throws {
+        guard let index = all.firstIndex(where: { $0.identifier == identifier }) else { return }
+        all[index].isFavorite.toggle()
+        try persist()
+        refreshSnapshot()
+    }
+
+    /// 标记最近启动时间。
+    func markLaunched(identifier: String) throws {
+        guard let index = all.firstIndex(where: { $0.identifier == identifier }) else { return }
+        all[index].lastLaunchedAt = Date()
+        try persist()
+    }
+
+    /// 读取会话快照（用于列表加载提速）。
+    func cachedSnapshot() -> [LauncherProfile] { sessionSnapshot }
+
+    private func refreshSnapshot() {
+        sessionSnapshot = all
     }
 
     private func loadSilently() {

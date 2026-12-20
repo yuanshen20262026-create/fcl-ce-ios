@@ -1,24 +1,8 @@
 import Foundation
 import Combine
 
-/// 应用偏好配置模型（独立设计）。
-struct AppConfiguration: Codable, Hashable {
-    var activeProfileIdentifier: String?
-    var activeAccountIdentifier: String?
-    var launchOptions: LaunchOptions
-    var hideUnintegratedNotice: Bool
-    var preferredLanguageTag: String
-
-    static let standard = AppConfiguration(
-        activeProfileIdentifier: nil,
-        activeAccountIdentifier: nil,
-        launchOptions: .standard,
-        hideUnintegratedNotice: false,
-        preferredLanguageTag: "zh-Hans"
-    )
-}
-
 /// 配置仓库：JSON 原子写入，并支持以 AsyncStream 观察变化。
+/// AppConfiguration 模型已按架构抽取到 Core/Models/AppConfiguration.swift（Batch A）。
 final class ConfigStore: ObservableObject {
     @Published var configuration: AppConfiguration = .standard
 
@@ -47,6 +31,21 @@ final class ConfigStore: ObservableObject {
         self.configuration = configuration
         let data = try encoder.encode(configuration)
         try AtomicFile.write(data, to: location)
+    }
+
+    /// 局部更新主题设置（S-05~S-09）。
+    func updateTheme(_ theme: ThemeSettings) throws {
+        var next = configuration
+        next.theme = theme
+        try save(next)
+    }
+
+    /// 局部更新下载源与并发（S-14）。
+    func updateDownloadPreferences(source: DownloadSource, threads: Int) throws {
+        var next = configuration
+        next.downloadSource = source
+        next.downloadThreads = max(1, min(16, threads))
+        try save(next)
     }
 
     /// 以异步流方式观察配置变化（基于 @Published 的 Combine 订阅）。

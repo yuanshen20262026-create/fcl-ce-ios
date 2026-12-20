@@ -4,11 +4,13 @@ import SwiftUI
 @main
 struct FCLApp: App {
     @StateObject private var bootstrap = AppBootstrap()
+    @StateObject private var container = AppContainer()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(bootstrap)
+                .environmentObject(container)
                 .task {
                     bootstrap.prepare()
                 }
@@ -17,7 +19,6 @@ struct FCLApp: App {
 }
 
 /// 启动引导对象：在根视图出现前准备数据目录与默认配置。
-/// 独立设计，与任何 Android 侧生命周期类无对应关系。
 final class AppBootstrap: ObservableObject {
     @Published private(set) var isReady = false
     @Published var preparationMessage = "正在准备启动器数据目录…"

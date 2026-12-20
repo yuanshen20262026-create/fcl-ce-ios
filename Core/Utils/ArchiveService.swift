@@ -1,0 +1,258 @@
+import Foundation
+import Compression
+
+/// 基于系统 Compression.framework 的最小 ZIP 解包 / 打包工具（纯原创，无远程依赖）。
+/// 支持 stored(0) 与 deflate(8) 两种方法；包含路径穿越防护。
+enum ArchiveService {
+    private static let localHeaderMagic: UInt32 = 0x04034b50
+    private static let centralHeaderMagic: UInt32 = 0x02014b50
+    private static let endRecordMagic: UInt32 = 0x06054b50
+
+    /// 解包 zip 到目标目录，返回所有落盘文件 URL。
+    static func unpack(zip source: URL, to destination: URL) -> Result<[URL], FclError> {
+        let data: Data
+        do {
+            data = try Data(contentsOf: source)
+        } catch {
+            return .failure(FclError.make("ARCHIVE_READ_FAILED", "无法读取压缩文件", underlying: error))
+        }
+        guard let endOffset = findEndRecord(data) else {
+            return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "不是合法的 ZIP 文件（缺少结束记录）"))
+        }
+        let entryCount = Int(readU16(data, endOffset + 10))
+        var centralOffset = Int(readU32(data, endOffset + 16))
+        var written: [URL] = []
+
+        for _ in 0..<entryCount {
+            guard centralOffset + 46 <= data.count,
+                  readU32(data, centralOffset) == centralHeaderMagic else {
+                return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 中央目录损坏"))
+            }
+            let method = readU16(data, centralOffset + 10)
+            let compressedSize = Int(readU32(data, centralOffset + 20))
+            let uncompressedSize = Int(readU32(data, centralOffset + 24))
+            let nameLength = Int(readU16(data, centralOffset + 28))
+            let extraLength = Int(readU16(data, centralOffset + 30))
+            let commentLength = Int(readU16(data, centralOffset + 32))
+            let localOffset = Int(readU32(data, centralOffset + 42))
+
+            guard let nameData = slice(data, centralOffset + 46, nameLength),
+                  let name = String(data: nameData, encoding: .utf8) else {
+                return .failure(FclError.make("ARCHIVE_BAD_NAME", "ZIP 文件名无法解码"))
+            }
+            centralOffset += 46 + nameLength + extraLength + commentLength
+
+            // 目录条目或路径穿越条目直接跳过。
+            if name.hasSuffix("/") || isUnsafePath(name) { continue }
+            guard localOffset + 30 <= data.count,
+                  readU32(data, localOffset) == localHeaderMagic else {
+                return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 本地文件头损坏"))
+            }
+            let localNameLength = Int(readU16(data, localOffset + 26))
+            let localExtraLength = Int(readU16(data, localOffset + 28))
+            let dataStart = localOffset + 30 + localNameLength + localExtraLength
+            guard let compressed = slice(data, dataStart, compressedSize) else {
+                return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 文件内容越界"))
+            }
+
+            let output: Data
+            switch method {
+            case 0:
+                output = compressed
+            case 8:
+                guard let inflated = inflate(compressed, expectedSize: uncompressedSize) else {
+                    return .failure(FclError.make("ARCHIVE_DECOMPRESS_FAILED", "ZIP 条目解压失败：\(name)"))
+                }
+                output = inflated
+            default:
+                return .failure(FclError.make("ARCHIVE_UNSUPPORTED_METHOD", "不支持的 ZIP 压缩方法：\(method)"))
+            }
+
+            let target = destination.appendingPathComponent(name)
+            do {
+                try FileManager.default.createDirectory(
+                    at: target.deletingLastPathComponent(),
+                    withIntermediateDirectories: true,
+                    attributes: nil
+                )
+                try output.write(to: target, options: [.atomic])
+                written.append(target)
+            } catch {
+                return .failure(FclError.make("ARCHIVE_WRITE_FAILED", "ZIP 条目落盘失败：\(name)", underlying: error))
+            }
+        }
+        return .success(written)
+    }
+
+    /// 把目录打包为 zip（使用 stored 方法，保证跨版本稳定；不依赖外部压缩库）。
+    static func pack(directory source: URL, to destination: URL) -> Result<URL, FclError> {
+        let manager = FileManager.default
+        guard let enumerator = manager.enumerator(
+            at: source,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return .failure(FclError.make("ARCHIVE_ENUM_FAILED", "无法枚举待打包目录"))
+        }
+
+        var payload = Data()
+        var central = Data()
+        var entryCount: UInt16 = 0
+
+        while let url = enumerator.nextObject() as? URL {
+            let isFile = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            guard isFile else { continue }
+            let relative = url.path.replacingOccurrences(of: source.path + "/", with: "")
+            guard !relative.isEmpty else { continue }
+            guard let nameData = relative.data(using: .utf8),
+                  let fileData = try? Data(contentsOf: url) else { continue }
+
+            let localOffset = UInt32(payload.count)
+            let crc = crc32(fileData)
+            let size = UInt32(fileData.count)
+
+            var local = Data()
+            local.append(contentsOf: localHeaderMagic.littleEndianBytes)
+            local.append(contentsOf: UInt16(20).littleEndianBytes)   // 版本
+            local.append(contentsOf: UInt16(0).littleEndianBytes)    // 标志
+            local.append(contentsOf: UInt16(0).littleEndianBytes)    // stored
+            local.append(contentsOf: UInt16(0).littleEndianBytes)    // 时间占位
+            local.append(contentsOf: UInt16(0).littleEndianBytes)    // 日期占位
+            local.append(contentsOf: crc.littleEndianBytes)
+            local.append(contentsOf: size.littleEndianBytes)
+            local.append(contentsOf: size.littleEndianBytes)
+            local.append(contentsOf: UInt16(nameData.count).littleEndianBytes)
+            local.append(contentsOf: UInt16(0).littleEndianBytes)
+            local.append(nameData)
+            payload.append(local)
+            payload.append(fileData)
+
+            var centralEntry = Data()
+            centralEntry.append(contentsOf: centralHeaderMagic.littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(20).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(20).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: crc.littleEndianBytes)
+            centralEntry.append(contentsOf: size.littleEndianBytes)
+            centralEntry.append(contentsOf: size.littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(nameData.count).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt16(0).littleEndianBytes)
+            centralEntry.append(contentsOf: UInt32(0).littleEndianBytes)
+            centralEntry.append(contentsOf: localOffset.littleEndianBytes)
+            centralEntry.append(nameData)
+            central.append(centralEntry)
+            entryCount += 1
+        }
+
+        let centralSize = UInt32(central.count)
+        var end = Data()
+        end.append(contentsOf: endRecordMagic.littleEndianBytes)
+        end.append(contentsOf: UInt16(0).littleEndianBytes)
+        end.append(contentsOf: UInt16(0).littleEndianBytes)
+        end.append(contentsOf: entryCount.littleEndianBytes)
+        end.append(contentsOf: entryCount.littleEndianBytes)
+        end.append(contentsOf: centralSize.littleEndianBytes)
+        end.append(contentsOf: UInt32(payload.count).littleEndianBytes)
+        end.append(contentsOf: UInt16(0).littleEndianBytes)
+
+        var archive = Data()
+        archive.append(payload)
+        archive.append(central)
+        archive.append(end)
+        do {
+            try AtomicFile.write(archive, to: destination)
+            return .success(destination)
+        } catch {
+            return .failure(FclError.make("ARCHIVE_WRITE_FAILED", "ZIP 打包落盘失败", underlying: error))
+        }
+    }
+
+    // MARK: - 私有工具
+
+    private static func findEndRecord(_ data: Data) -> Int? {
+        let minIndex = max(0, data.count - 65557)
+        var index = data.count - 4
+        while index >= minIndex {
+            if readU32(data, index) == endRecordMagic { return index }
+            index -= 1
+        }
+        return nil
+    }
+
+    private static func isUnsafePath(_ name: String) -> Bool {
+        name.contains("..") || name.hasPrefix("/") || name.contains("\\")
+    }
+
+    private static func slice(_ data: Data, _ offset: Int, _ length: Int) -> Data? {
+        guard offset >= 0, length >= 0, offset + length <= data.count else { return nil }
+        return data.subdata(in: offset..<(offset + length))
+    }
+
+    private static func readU16(_ data: Data, _ offset: Int) -> UInt16 {
+        guard offset + 2 <= data.count else { return 0 }
+        return data[offset].toU16 | (data[offset + 1].toU16 << 8)
+    }
+
+    private static func readU32(_ data: Data, _ offset: Int) -> UInt32 {
+        guard offset + 4 <= data.count else { return 0 }
+        return UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
+    }
+
+    private static func inflate(_ data: Data, expectedSize: Int) -> Data? {
+        guard expectedSize > 0 else { return Data() }
+        var output = [UInt8](repeating: 0, count: expectedSize)
+        let result = data.withUnsafeBytes { rawBuffer -> Int in
+            guard let source = rawBuffer.baseAddress else { return 0 }
+            return output.withUnsafeMutableBytes { destBuffer -> Int in
+                guard let destination = destBuffer.baseAddress else { return 0 }
+                return compression_decode_buffer(
+                    destination, expectedSize,
+                    source, data.count,
+                    nil,
+                    COMPRESSION_DEFLATE
+                )
+            }
+        }
+        guard result == expectedSize else { return nil }
+        return Data(output)
+    }
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFFFFFF
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xEDB88320 : 0)
+            }
+        }
+        return crc ^ 0xFFFFFFFF
+    }
+}
+
+private extension UInt16 {
+    var littleEndianBytes: [UInt8] {
+        [UInt8(truncatingIfNeeded: self), UInt8(truncatingIfNeeded: self >> 8)]
+    }
+}
+
+private extension UInt32 {
+    var littleEndianBytes: [UInt8] {
+        [
+            UInt8(truncatingIfNeeded: self),
+            UInt8(truncatingIfNeeded: self >> 8),
+            UInt8(truncatingIfNeeded: self >> 16),
+            UInt8(truncatingIfNeeded: self >> 24)
+        ]
+    }
+}
+
+private extension UInt8 {
+    var toU16: UInt16 { UInt16(self) }
+}

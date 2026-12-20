@@ -51,5 +51,39 @@
 	<!-- 社区非官方版标记，仅供应用内诊断展示，不影响系统行为 -->
 	<key>FCLCEBuildChannel</key>
 	<string>community-unofficial</string>
+	<!-- 文件共享：允许通过「文件」App 导入模组/整合包/世界等 -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- OAuth 回调 URL Scheme（Batch D 认证使用） -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.fclce.ios.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>fclce</string>
+			</array>
+		</dict>
+	</array>
+	<!-- 可导入的文档类型 -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Launcher Importable Archive</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>CFBundleTypeIconFiles</key>
+			<array/>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

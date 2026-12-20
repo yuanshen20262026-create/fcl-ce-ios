@@ -12,5 +12,16 @@ struct ModInfo: Codable, Identifiable, Hashable {
     var conflictingWith: [String]
     var isActive: Bool
 
+    // Batch A 增量字段
+    var displayNameLocalized: String = ""
+    var emojiTag: String = ""
+    var isFavorite: Bool = false
+    var fileSize: Int64 = 0
+    var summary: String = ""
+    var sourceTag: String = ""
+
     var id: String { identifier }
+
+    /// 展示名：优先本地化名。
+    var preferredName: String { displayNameLocalized.isEmpty ? displayName : displayNameLocalized }
 }

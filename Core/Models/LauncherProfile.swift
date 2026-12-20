@@ -10,6 +10,11 @@ struct LauncherProfile: Codable, Identifiable, Hashable {
     var createdAt: Date
     var remark: String
 
+    // Batch A 增量字段（收藏置顶 / 最近启动 / 每版本渲染覆盖）
+    var isFavorite: Bool = false
+    var lastLaunchedAt: Date? = nil
+    var rendererOverride: LaunchOptions.RendererChoice? = nil
+
     var id: String { identifier }
 
     /// 加载器类型，独立于任何 Android 侧枚举命名。
@@ -19,6 +24,8 @@ struct LauncherProfile: Codable, Identifiable, Hashable {
         case forge
         case quilt
         case neoforge
+        case liteLoader
+        case optiFine
 
         var displayName: String {
             switch self {
@@ -27,6 +34,8 @@ struct LauncherProfile: Codable, Identifiable, Hashable {
             case .forge: return "Forge"
             case .quilt: return "Quilt"
             case .neoforge: return "NeoForge"
+            case .liteLoader: return "LiteLoader"
+            case .optiFine: return "OptiFine"
             }
         }
     }

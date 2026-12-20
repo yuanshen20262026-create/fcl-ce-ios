@@ -1,13 +1,16 @@
 import Foundation
 
 /// 触控布局：采用归一化坐标（0...1）的全新 schema，与任何既有实现无关。
-///  bullets / dPads 独立命名，序列化格式由本类型自行定义。
 struct TouchLayout: Codable, Identifiable, Hashable {
     var identifier: String
     var layoutName: String
     var buttons: [ButtonSpec]
     var directionPads: [DirectionPadSpec]
     var canvasScale: Float
+
+    // Batch A 增量字段
+    var schemaVersion: Int = 2
+    var sprintOnSwipe: Bool = false
 
     var id: String { identifier }
 

@@ -37,4 +37,22 @@ enum AtomicFile {
         guard FileManager.default.fileExists(atPath: target.path) else { return }
         try FileManager.default.removeItem(at: target)
     }
+
+    /// 原子追加：读旧内容 + 新内容一次性替换（追加路径统一走此入口，避免半写）。
+    static func append(_ data: Data, to destination: URL) throws {
+        let existing = readIfExists(from: destination) ?? Data()
+        var combined = existing
+        combined.append(data)
+        try write(combined, to: destination)
+    }
+
+    /// 目录原子替换：先把新目录写到临时名，再删除旧目录并改名（用于解包落盘）。
+    static func replaceDirectory(at newURL: URL, with sourceDirectory: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: newURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: nil)
+        if manager.fileExists(atPath: newURL.path) {
+            try manager.removeItem(at: newURL)
+        }
+        try manager.moveItem(at: sourceDirectory, to: newURL)
+    }
 }

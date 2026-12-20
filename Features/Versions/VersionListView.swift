@@ -1,43 +1,76 @@
 import SwiftUI
 
-/// 版本 / 实例列表：展示本地实例，支持新建与删除（JSON 原子写入）。
+/// 版本 / 实例列表（V-01/V-02/V-11）：搜索、筛选、收藏置顶、CRUD、跳转安装。
 struct VersionListView: View {
-    @StateObject private var store = ProfileStore()
+    @EnvironmentObject private var container: AppContainer
     @State private var showAdd = false
+    @State private var showInstall = false
+    @State private var keyword = ""
+    @State private var onlyFavorites = false
     @State private var newTitle = ""
+
+    private var visibleProfiles: [LauncherProfile] {
+        let normalized = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return container.profileStore.sortedForDisplay().filter { profile in
+            if onlyFavorites && !profile.isFavorite { return false }
+            if normalized.isEmpty { return true }
+            return profile.title.lowercased().contains(normalized)
+                || profile.minecraftVersion.lowercased().contains(normalized)
+        }
+    }
 
     var body: some View {
         NavigationView {
             List {
                 Section {
-                    ForEach(store.all) { profile in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(profile.title).font(.headline)
-                            Text("\(profile.minecraftVersion) · \(profile.loader.displayName)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    HStack {
+                        TextField("搜索版本", text: $keyword)
+                            .textFieldStyle(.roundedBorder)
+                        Toggle("收藏", isOn: $onlyFavorites)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                    }
+                }
+                Section {
+                    ForEach(visibleProfiles) { profile in
+                        NavigationLink(destination: VersionDetailView(profile: profile)) {
+                            HStack {
+                                Image(systemName: profile.isFavorite ? "star.fill" : "square.stack.3d.up")
+                                    .foregroundStyle(profile.isFavorite ? .yellow : .secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(profile.title).font(.headline)
+                                    Text("\(profile.minecraftVersion) · \(profile.loader.displayName)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                     .onDelete { indexSet in
-                        let ids = indexSet.map { store.all[$0].identifier }
+                        let ids = indexSet.map { visibleProfiles[$0].identifier }
                         for id in ids {
-                            try? store.delete(identifier: id)
+                            try? container.profileStore.delete(identifier: id)
                         }
                     }
                 } header: {
-                    Text("本地实例（\(store.all.count)）")
+                    Text("本地实例（\(visibleProfiles.count)）")
                 }
             }
             .navigationTitle("版本")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(action: { showAdd = true }) {
+                    Menu {
+                        Button("新建实例") { showAdd = true }
+                        Button("安装版本") { showInstall = true }
+                    } label: {
                         Image(systemName: "plus")
                     }
                 }
             }
-            .sheet(isPresented: $showAdd) {
-                addSheet
+            .sheet(isPresented: $showAdd) { addSheet }
+            .sheet(isPresented: $showInstall) {
+                VersionInstallView()
+                    .environmentObject(container)
             }
         }
     }
@@ -52,7 +85,7 @@ struct VersionListView: View {
                     Button("创建") {
                         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
-                        try? store.save(.sample(title: trimmed))
+                        try? container.profileStore.save(.sample(title: trimmed))
                         newTitle = ""
                         showAdd = false
                     }

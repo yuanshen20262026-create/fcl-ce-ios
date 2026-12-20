@@ -23,11 +23,11 @@ final class ModStore: ObservableObject {
 
     func list(profileId: String) -> [ModInfo] { grouped[profileId] ?? [] }
 
-    /// 批量应用模组启停变更。
-    /// 骨架：仅更新索引；T04 接入物理文件重命名（.disabled）与依赖求解。
+    /// 批量应用模组启停变更（含物理 .disabled 重命名，M-01）。
     func apply(profileId: String, changes: [ModInfo]) throws {
         grouped[profileId] = changes
         try persist()
+        try syncPhysicalState(profileId: profileId, changes: changes)
     }
 
     func upsert(_ mod: ModInfo, profileId: String) throws {
@@ -44,6 +44,38 @@ final class ModStore: ObservableObject {
     func remove(identifier: String, profileId: String) throws {
         grouped[profileId]?.removeAll { $0.identifier == identifier }
         try persist()
+    }
+
+    func toggleFavorite(identifier: String, profileId: String) throws {
+        guard let index = grouped[profileId]?.firstIndex(where: { $0.identifier == identifier }) else { return }
+        grouped[profileId]?[index].isFavorite.toggle()
+        try persist()
+    }
+
+    /// 导出模组清单文本（M-09）。
+    func exportManifest(profileId: String) -> String {
+        let mods = list(profileId: profileId)
+        let enabled = mods.filter { $0.isActive }.map { $0.preferredName }
+        let disabled = mods.filter { !$0.isActive }.map { $0.preferredName }
+        return "已启用：\n\(enabled.joined(separator: "\n"))\n\n已禁用：\n\(disabled.joined(separator: "\n"))"
+    }
+
+    /// 物理层：根据 isActive 切换 .jar / .jar.disabled 文件名（骨架，落盘到 mods 目录）。
+    private func syncPhysicalState(profileId: String, changes: [ModInfo]) throws {
+        let folder = Paths.modsDirectory(profileId: profileId)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: nil)
+        for mod in changes {
+            let activeName = mod.fileName.hasSuffix(".disabled")
+                ? String(mod.fileName.dropLast(".disabled".count))
+                : mod.fileName
+            let baseURL = folder.appendingPathComponent(activeName)
+            let disabledURL = folder.appendingPathComponent(activeName + ".disabled")
+            let from = mod.isActive ? disabledURL : baseURL
+            let to = mod.isActive ? baseURL : disabledURL
+            if FileManager.default.fileExists(atPath: from.path) && !FileManager.default.fileExists(atPath: to.path) {
+                try FileManager.default.moveItem(at: from, to: to)
+            }
+        }
     }
 
     private func loadSilently() {

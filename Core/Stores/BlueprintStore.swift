@@ -23,24 +23,61 @@ final class BlueprintStore: ObservableObject {
 
     func list(profileId: String) -> [Blueprint] { grouped[profileId] ?? [] }
 
-    /// 骨架：仅登记元数据。T04 实现校验并解压到 blueprints/ 目录。
+    /// 导入蓝图：识别后缀；zip 则解包并移除容器（B-02/B-03/B-04）。
     func importBlueprint(from source: URL, profileId: String) -> Result<Blueprint, FclError> {
-        let item = Blueprint(
-            identifier: UUID().uuidString,
-            displayName: source.deletingPathExtension().lastPathComponent,
-            minecraftVersion: "未知",
-            relativeLocation: source.lastPathComponent,
-            importedAt: Date()
-        )
-        var current = grouped[profileId] ?? []
-        current.append(item)
-        grouped[profileId] = current
+        let ext = source.pathExtension.lowercased()
+        let format = Blueprint.format(from: ext)
+        let targetFolder = Paths.blueprintsRoot
+
         do {
+            try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true, attributes: nil)
+            let destinationName: String
+            if ext == "zip" {
+                let scratch = Paths.tempRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                switch ArchiveService.unpack(zip: source, to: scratch) {
+                case .failure(let error):
+                    return .failure(FclError.make("BLUEPRINT_UNPACK_FAILED", "蓝图压缩包解包失败", underlying: error))
+                case .success(let files):
+                    let projection = files.first(where: {
+                        let e = $0.pathExtension.lowercased()
+                        return e == "litematic" || e == "schematic" || e == "schem" || e == "nbt"
+                    })
+                    guard let projection else {
+                        try? FileManager.default.removeItem(at: scratch)
+                        return .failure(FclError.make("BLUEPRINT_NO_PROJECTION", "压缩包内未找到有效投影文件"))
+                    }
+                    destinationName = projection.lastPathComponent
+                    let target = targetFolder.appendingPathComponent(destinationName)
+                    try AtomicFile.write(try Data(contentsOf: projection), to: target)
+                    try? FileManager.default.removeItem(at: scratch)
+                }
+            } else {
+                destinationName = source.lastPathComponent
+                try AtomicFile.write(try Data(contentsOf: source), to: targetFolder.appendingPathComponent(destinationName))
+            }
+
+            let item = Blueprint(
+                identifier: UUID().uuidString,
+                displayName: source.deletingPathExtension().lastPathComponent,
+                minecraftVersion: "未知",
+                relativeLocation: destinationName,
+                importedAt: Date(),
+                formatTag: ext == "zip" ? "zip" : (format == "unknown" ? ext : format)
+            )
+            var current = grouped[profileId] ?? []
+            current.append(item)
+            grouped[profileId] = current
             try persist()
+            return .success(item)
         } catch {
             return .failure(FclError.make("BLUEPRINT_SAVE_FAILED", "写入蓝图索引失败", underlying: error))
         }
-        return .success(item)
+    }
+
+    func toggleFavorite(identifier: String, profileId: String) throws {
+        guard let index = grouped[profileId]?.firstIndex(where: { $0.identifier == identifier }) else { return }
+        grouped[profileId]?[index].isFavorite.toggle()
+        try persist()
     }
 
     func remove(identifier: String, profileId: String) throws {

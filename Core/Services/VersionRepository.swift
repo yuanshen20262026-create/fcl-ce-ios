@@ -1,7 +1,6 @@
 import Foundation
 
-/// 版本链解析与资源准备（骨架：当前仅从本地缓存解析）。
-/// T04 接入 DownloadService 后补齐网络拉取与资源校验。
+/// 版本链解析与资源准备（Batch B：支持 libraryEntries 合并与安装前预检）。
 final class VersionRepository {
     static let shared = VersionRepository()
 
@@ -20,6 +19,15 @@ final class VersionRepository {
 
     /// 解析版本继承链，合并库列表后返回最具象的版本元数据。
     func resolveChain(versionId: String) -> Result<GameVersionMeta, FclError> {
+        var visited = Set<String>()
+        return resolveChain(versionId: versionId, visited: &visited)
+    }
+
+    private func resolveChain(versionId: String, visited: inout Set<String>) -> Result<GameVersionMeta, FclError> {
+        guard !visited.contains(versionId) else {
+            return .failure(FclError.make("VERSION_CYCLE", "版本继承链存在循环：\(versionId)"))
+        }
+        visited.insert(versionId)
         let file = localManifestURL(for: versionId)
         guard let data = AtomicFile.readIfExists(from: file) else {
             return .failure(FclError.make("VERSION_NOT_CACHED", "版本 \(versionId) 尚未缓存"))
@@ -27,11 +35,9 @@ final class VersionRepository {
         do {
             var meta = try decoder.decode(GameVersionMeta.self, from: data)
             if let parent = meta.parentVersionId, parent != versionId {
-                switch resolveChain(versionId: parent) {
+                switch resolveChain(versionId: parent, visited: &visited) {
                 case .success(let base):
-                    meta.libraryKeys = Array(Set(base.libraryKeys + meta.libraryKeys))
-                    if meta.entryClassName.isEmpty { meta.entryClassName = base.entryClassName }
-                    if meta.assetIndexId.isEmpty { meta.assetIndexId = base.assetIndexId }
+                    meta = meta.merged(with: base)
                 case .failure:
                     break
                 }
@@ -42,20 +48,50 @@ final class VersionRepository {
         }
     }
 
+    /// 检查版本的所有资源是否已落盘（V-08）。
+    func assetsReady(for meta: GameVersionMeta) -> Bool {
+        let jar = Paths.versionsRoot.appendingPathComponent("\(meta.identifier).jar")
+        guard FileManager.default.fileExists(atPath: jar.path) else { return false }
+        for entry in meta.libraryEntries {
+            let target = Paths.librariesRoot.appendingPathComponent(entry.relativePath)
+            if !FileManager.default.fileExists(atPath: target.path) { return false }
+        }
+        return true
+    }
+
+    /// 列出缺失的资源路径（V-08）。
+    func missingAssets(for meta: GameVersionMeta) -> [String] {
+        var missing: [String] = []
+        let jar = Paths.versionsRoot.appendingPathComponent("\(meta.identifier).jar")
+        if !FileManager.default.fileExists(atPath: jar.path) { missing.append("\(meta.identifier).jar") }
+        for entry in meta.libraryEntries {
+            let target = Paths.librariesRoot.appendingPathComponent(entry.relativePath)
+            if !FileManager.default.fileExists(atPath: target.path) { missing.append(entry.relativePath) }
+        }
+        return missing
+    }
+
     /// 注册实例：创建实例目录。
     func register(profile: LauncherProfile) throws {
-        let folder = Paths.profilesRoot.appendingPathComponent(profile.directoryName, isDirectory: true)
+        let folder = profile.runDirectory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: nil)
         Logging.note("实例目录就绪：\(profile.title)")
     }
 
-    /// TODO(T04): 按 libraryKeys 校验并补齐资源（SHA1 + 原子落盘）。
     func ensureAssets(profile: LauncherProfile) -> Result<Void, FclError> {
-        _ = profile
-        return .success(())
+        guard case .success(let meta) = resolveChain(versionId: profile.minecraftVersion) else {
+            return .failure(FclError.make("VERSION_UNAVAILABLE", "版本元数据不可用"))
+        }
+        let missing = missingAssets(for: meta)
+        if missing.isEmpty { return .success(()) }
+        return .failure(FclError.make(
+            "ASSETS_INCOMPLETE",
+            "缺少 \(missing.count) 项资源",
+            suggestion: "请在下载中心补齐版本资源"
+        ))
     }
 
-    /// 将版本清单写入本地缓存（骨架写入接口，供 T04 下载后调用）。
+    /// 将版本清单写入本地缓存。
     func cache(manifest: GameVersionMeta) throws {
         let data = try encoder.encode(manifest)
         try AtomicFile.write(data, to: localManifestURL(for: manifest.identifier))

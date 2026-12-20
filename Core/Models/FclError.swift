@@ -5,11 +5,26 @@ import Foundation
 struct FclError: Error, LocalizedError {
     var code: String
     var reason: String
-    var underlying: Error?
+    var underlying: Error? = nil
+    // Batch A 增量字段
+    var isUserCancellable: Bool = false
+    var recoverSuggestion: String? = nil
 
     var errorDescription: String? { reason }
 
-    static func make(_ code: String, _ reason: String, underlying: Error? = nil) -> FclError {
-        FclError(code: code, reason: reason, underlying: underlying)
+    static func make(
+        _ code: String,
+        _ reason: String,
+        underlying: Error? = nil,
+        cancellable: Bool = false,
+        suggestion: String? = nil
+    ) -> FclError {
+        FclError(
+            code: code,
+            reason: reason,
+            underlying: underlying,
+            isUserCancellable: cancellable,
+            recoverSuggestion: suggestion
+        )
     }
 }

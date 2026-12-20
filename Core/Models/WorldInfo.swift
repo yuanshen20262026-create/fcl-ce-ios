@@ -9,5 +9,10 @@ struct WorldInfo: Codable, Identifiable, Hashable {
     var lastOpenedAt: Date
     var byteSize: Int64
 
+    // Batch A 增量字段
+    var backupCount: Int = 0
+    var isSnapshotPending: Bool = false
+    var difficulty: String = "normal"
+
     var id: String { identifier }
 }
