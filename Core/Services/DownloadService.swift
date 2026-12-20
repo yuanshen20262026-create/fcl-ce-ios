@@ -226,7 +226,7 @@ final class DownloadService {
 
     /// 用 completion 形式的 dataTask，便于持有句柄实现即时取消。
     private func perform(_ request: URLRequest, id: String) async throws -> (Data, URLResponse) {
-        try withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { continuation in
             let dataTask = session.dataTask(with: request) { data, response, error in
                 if let error {
                     continuation.resume(throwing: error)
