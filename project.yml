@@ -1,0 +1,72 @@
+name: FCL-CE
+# XcodeGen 配置：云端 xcodegen generate --spec project.yml 生成 FCL-CE.xcodeproj
+# 说明：bundle id / 签名样式均可在此覆盖；命令行 build 设置优先级高于此处。
+options:
+  deploymentTarget:
+    iOS: "15.0"
+  groupSortPosition: none
+  createIntermediateGroups: true
+
+targets:
+  FCL-CE:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    productName: FCL-CE
+    bundleId: com.fclce.ios
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+      - path: Core
+        excludes:
+          - README.md
+      - path: Features
+        excludes:
+          - README.md
+      - path: Runtime
+        excludes:
+          - README.md
+          - Vendor
+    resources:
+      - path: Resources/Assets.xcassets
+    info:
+      path: App/Info.plist
+    entitlements:
+      path: FCL-CE.entitlements
+    settings:
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.fclce.ios
+          SWIFT_VERSION: "5.9"
+          TARGETED_DEVICE_FAMILY: "1,2"
+          SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "-"
+          CODE_SIGNING_REQUIRED: "NO"
+          # 本地调试默认做 ad-hoc 签名；CI 命令行显式传 CODE_SIGNING_ALLOWED=NO 覆盖。
+          CODE_SIGNING_ALLOWED: "YES"
+          ENABLE_BITCODE: "NO"
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.fclce.ios
+          SWIFT_VERSION: "5.9"
+          TARGETED_DEVICE_FAMILY: "1,2"
+          SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "-"
+          CODE_SIGNING_REQUIRED: "NO"
+          CODE_SIGNING_ALLOWED: "YES"
+          ENABLE_BITCODE: "NO"
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+
+schemes:
+  FCL-CE:
+    build:
+      targets:
+        FCL-CE: all
+    run:
+      configuration: Debug
+    archive:
+      configuration: Release

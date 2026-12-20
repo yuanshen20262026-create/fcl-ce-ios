@@ -1,0 +1,77 @@
+name: Build FCL-CE iOS IPA
+
+# 触发方式：Actions 页手动触发，或推送 ios-* 标签触发。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'ios-*'
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      # 签名链路说明（重要）：
+      # 本 workflow 采用「archive 禁签名 + 手动打包 Payload + ldid 注入 entitlement」路径：
+      #   1) archive 阶段彻底禁用代码签名（CODE_SIGNING_ALLOWED=NO，CODE_SIGN_IDENTITY 为空），
+      #      无需 Apple 账号、证书或描述文件；
+      #   2) 不走 xcodebuild -exportArchive（该流程会去找真实 Team ID 的 Distribution 证书，
+      #      无 Apple 账号时必然失败），改为直接把 .app 装进 Payload/ 打成 zip（标准 IPA 结构）；
+      #   3) 用 ldid 为二进制注入 FCL-CE.entitlements 中的 get-task-allow 并做 ad-hoc 签名，
+      #      这是 TrollStore 自动 JIT 的必要条件。
+      # 命令行签名参数会覆盖 project.yml 中本地调试用的默认签名设置。
+      - name: Build and archive (unsigned)
+        run: |
+          xcodebuild \
+            -project FCL-CE.xcodeproj \
+            -scheme FCL-CE \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean archive \
+            -archivePath build/FCL-CE.xcarchive
+
+      - name: Package unsigned IPA with ldid
+        run: |
+          brew install ldid
+          mkdir -p build/ipa/Payload
+          # .app 通常在 derivedDataPath/Build/Products/Release-iphoneos 下；
+          # 不同 Xcode 版本可能只保留在 .xcarchive 内，故用 find 兜底定位。
+          APP_SRC="build/Build/Products/Release-iphoneos/FCL-CE.app"
+          if [ ! -d "$APP_SRC" ]; then
+            APP_SRC=$(find build -type d -name "FCL-CE.app" | head -n 1)
+          fi
+          if [ -z "$APP_SRC" ] || [ ! -d "$APP_SRC" ]; then
+            echo "错误：找不到 FCL-CE.app 构建产物"
+            exit 1
+          fi
+          cp -R "$APP_SRC" build/ipa/Payload/
+          # 可执行文件名从 Info.plist 读取（XcodeGen 默认与 productName 一致，即 FCL-CE）。
+          # 注意：ldid 的 -S 选项与 entitlements 路径之间不能有空格，否则 entitlement 不会注入。
+          EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" build/ipa/Payload/FCL-CE.app/Info.plist || echo "FCL-CE")
+          BIN="build/ipa/Payload/FCL-CE.app/$EXE"
+          ldid -SFCL-CE.entitlements "$BIN"
+          cd build/ipa && zip -qr FCL-CE.ipa Payload
+
+      - name: List export result
+        run: ls -la build/ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FCL-CE-IPA
+          path: build/ipa/*.ipa
+          if-no-files-found: error

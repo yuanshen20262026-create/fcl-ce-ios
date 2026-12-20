@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	 get-task-allow：允许调试器附加，是 JIT 的前置 entitlement 之一。
+	 本壳仅声明该能力；真正生效需要 TrollStore / AltStore 等侧载环境，
+	 App Store 分发不可用（JIT、模拟器执行、GPL 三重障碍）。
+	 T03 运行时接入时可按需增加动态 JIT 相关能力，仍须在侧载环境验证。
+	-->
+	<key>get-task-allow</key>
+	<true/>
+</dict>
+</plist>
