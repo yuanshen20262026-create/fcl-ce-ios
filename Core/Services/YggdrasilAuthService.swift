@@ -111,7 +111,12 @@ final class YggdrasilAuthService {
         guard let base = account.authServer, !base.isEmpty else {
             return .failure(FclError.make("NO_AUTHSERVER", "账户未绑定外置服务器"))
         }
-        // TODO(Batch E): POST /authserver/refresh 换取新令牌。
-        return .failure(FclError.make("REFRESH_TODO", "外置令牌刷新将在运行时批次接入"))
+        // TODO(runtime spike): POST /authserver/refresh，携带 accessToken/clientToken
+        // 换取新令牌并回写 AccountStore；需与具体外置服务器联调，故明确返回降级错误。
+        return .failure(FclError.make(
+            "REFRESH_PENDING",
+            "外置令牌刷新需真机 spike 后接入",
+            suggestion: "请重新登录外置服务器以刷新凭据"
+        ))
     }
 }

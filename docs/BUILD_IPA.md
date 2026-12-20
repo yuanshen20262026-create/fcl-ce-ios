@@ -46,7 +46,7 @@ git push origin ios-0.2.6
 1. 先在你的设备上安装 TrollStore（请用与系统版本匹配的官方安装方式）。
 2. 把 IPA 通过 AirDrop / 文件 App / 本地服务器传到设备。
 3. 在「文件」App 中长按 IPA → 分享 → 选择「用 TrollStore 打开」→ 点击安装。
-4. 安装后在桌面打开 FCL-CE，应能看到六个 Tab 与「仅启动器模式」提示。
+4. 安装后在桌面打开 FCL-CE，应能看到启动/版本/下载/管理/账户/联机/工具/设置 8 个 Tab 与「仅启动器模式」提示。
 
 ### 支持系统与替代方案
 
@@ -59,10 +59,12 @@ git push origin ios-0.2.6
 
 ## 五、已知限制（诚实声明）
 
-- 本交付是**最小可运行骨架**：UI 能显示、数据层（Codable + JSON 原子写入）可用。
-- **游戏运行时未集成**：没有 JVM、没有 Metal 渲染、没有 JIT 注入、没有输入桥接。点击启动只会显示「仅启动器模式」提示，不会运行 Minecraft。
-- 下载引擎、认证、模组依赖求解均为骨架/TODO，将在 T03–T05 实现。
+- 本交付为**功能完整的启动器 + 运行时框架**：UI、数据层、版本/下载、管理域、账户/联机/设置/工具均已实现（Batch A–D）。
+- **游戏运行时未集成**：Batch E 已补齐 `Runtime/**` 的协议 / 框架 / 占位（RuntimeBridging、RuntimeCapability、JitManager、MetalSurface、InputBridge、KeycodeMap、RendererPolicy、GameSurfaceHostingView），但**没有真实 JVM、没有 Metal 帧渲染、没有 JIT 注入、没有输入注入**。点击启动只会显示「仅启动器模式」提示，不会运行 Minecraft。
+- `Runtime/Vendor/**` 为五类开源运行时组件的规范骨架，**不含任何二进制**；选型与集成属后续真机 spike。
+- 令牌交换 / 刷新（微软、外置）与 classpath 展开 / 主类确定标注为 `TODO(runtime spike)`，需真机联调。
 - 当前沙箱为 Linux，无 macOS/Xcode，**IPA 未在本地编译验证**；所有 iOS 行为以云端构建与真机结果为准。
+- 侧载、JIT 引导与更新提示的完整说明见 `docs/DISTRIBUTION.md`。
 
 ## 六、合规与署名
 

@@ -74,10 +74,14 @@ final class AuthService: NSObject {
                 completion(.failed(FclError.make("OAUTH_NO_CALLBACK", "未收到授权回调")))
                 return
             }
-            // TODO(Batch E): 授权码 → Xbox Live → Minecraft token 的交换与账户落库。
+            // TODO(runtime spike): 用回调中的授权码依次交换 Xbox Live token 与 Minecraft token，
+            // 校验成功后构造 Microsoft 账户并经 AccountStore 落库。该流程依赖真实 Client ID 与
+            // 微软端点联调，需在真机 spike 中验证，故此处明确返回降级错误而非静默成功。
             completion(.failed(FclError.make(
-                "OAUTH_EXCHANGE_TODO",
-                "授权已返回，令牌交换将在运行时批次接入"
+                "OAUTH_EXCHANGE_PENDING",
+                "授权已返回，但令牌交换需真机 spike（微软端点联调）后接入",
+                cancellable: true,
+                suggestion: "请暂时使用离线账户；微软登录将在后续真机验证后开放"
             )))
         }
         session.presentationContextProvider = self
@@ -89,8 +93,13 @@ final class AuthService: NSObject {
         guard !account.accessToken.isEmpty else {
             return .failure(FclError.make("NO_TOKEN", "账户无有效令牌，请重新登录"))
         }
-        // TODO(Batch E): 用 refresh token 换取新 access token。
-        return .failure(FclError.make("REFRESH_TODO", "令牌刷新将在运行时批次接入"))
+        // TODO(runtime spike): 用 refresh token 请求微软令牌端点换取新 access token，
+        // 需要真实 Client ID 与端点联调，故明确返回降级错误。
+        return .failure(FclError.make(
+            "REFRESH_PENDING",
+            "微软令牌刷新需真机 spike 后接入",
+            suggestion: "请重新登录以刷新账户凭据"
+        ))
     }
 }
 

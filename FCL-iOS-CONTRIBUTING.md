@@ -20,9 +20,13 @@
 
 ## 三、代码规范
 
-- Swift 5.9 / iOS 15 可编译；不使用 SwiftData、NavigationStack 等 iOS 16+ 才有的 API（必要时 `if #available` 降级）。
-- 分层依赖单向：`Features → Core → Runtime`；`Runtime` 是唯一可触碰 `Vendor` 的层；`Features` / `Core` 禁止直接 import Vendor。
+- **最低系统统一 iOS 15.0**（无 iOS 13 分支入口，`@main App` 可用）；Swift 5.9 可编译。
+- 不使用 SwiftData / NavigationStack / @Observable / LabeledContent / 零参 onChange 等 iOS 16+ API；确需高版本能力才用 `if #available(iOS 16, *)` 降级。
+- Compression.framework 常量用 `COMPRESSION_ZLIB` 等全局 var；`withUnsafeBytes` 闭包参数必须显式标注类型；async 中调用 continuation 必须 `await`。
+- 分层依赖单向：`Features → Core → Runtime → Vendor`；`Runtime` 是唯一可触碰 `Vendor` 的层；`Features` / `Core` 禁止直接 import Vendor。
 - Service 统一返回 `Result<T, FclError>`；异步统一用 `async/await` + `AsyncStream`。
+- 运行时边界：`Runtime/**` 只做协议 / 框架 / 占位；未实现处标注 `TODO(runtime spike)`，禁止伪装已实现 JVM / Metal 渲染 / JIT 注入。
+- 单例惯例：`final class XxxService { static let shared = XxxService(); private init() {} }`。
 - 路径统一走 `Paths.swift`；落盘统一走 `AtomicFile`（先 `.tmp` 再 rename）。
 - 注释与文档使用简体中文。
 
