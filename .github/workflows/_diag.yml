@@ -1,9 +1,0 @@
-name: Diag Ubuntu
-on:
-  workflow_dispatch:
-jobs:
-  probe:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Hello
-        run: echo "UBUNTU_RUNNER_OK $(date -u)"
