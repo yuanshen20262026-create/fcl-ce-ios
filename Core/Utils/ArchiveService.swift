@@ -208,9 +208,9 @@ enum ArchiveService {
     private static func inflate(_ data: Data, expectedSize: Int) -> Data? {
         guard expectedSize > 0 else { return Data() }
         var output = [UInt8](repeating: 0, count: expectedSize)
-        let result = data.withUnsafeBytes { rawBuffer -> Int in
+        let result = data.withUnsafeBytes { (rawBuffer: UnsafeRawBufferPointer) -> Int in
             guard let source = rawBuffer.baseAddress else { return 0 }
-            return output.withUnsafeMutableBytes { destBuffer -> Int in
+            return output.withUnsafeMutableBytes { (destBuffer: UnsafeMutableRawBufferPointer) -> Int in
                 guard let destination = destBuffer.baseAddress else { return 0 }
                 // 使用 Swift 导入后的枚举成员（C 宏 COMPRESSION_DEFLATE 在 Swift 中不可用）。
                 // 注意：标准 ZIP 条目为 raw deflate，而 Compression.framework 仅提供带 zlib 头的 .deflate；
