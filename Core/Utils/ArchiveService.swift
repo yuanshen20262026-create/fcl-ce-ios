@@ -212,14 +212,14 @@ enum ArchiveService {
             guard let source = rawBuffer.baseAddress else { return 0 }
             return output.withUnsafeMutableBytes { (destBuffer: UnsafeMutableRawBufferPointer) -> Int in
                 guard let destination = destBuffer.baseAddress else { return 0 }
-                // 使用 Swift 导入后的枚举成员（C 宏 COMPRESSION_DEFLATE 在 Swift 中不可用）。
-                // 注意：标准 ZIP 条目为 raw deflate，而 Compression.framework 仅提供带 zlib 头的 .deflate；
+                // Compression.framework 在 Swift 中把算法常量导入为带 COMPRESSION_ 前缀的全局 var。
+                // 标准 ZIP 条目为 raw deflate，而 COMPRESSION_ZLIB 带 zlib 头；
                 // 二者可能存在兼容差异，ZIP 解压运行时正确性待真机验证。
                 return compression_decode_buffer(
                     destination, expectedSize,
                     source, data.count,
                     nil,
-                    compression_algorithm.deflate
+                    COMPRESSION_ZLIB
                 )
             }
         }
