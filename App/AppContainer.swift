@@ -34,6 +34,22 @@ final class AppContainer: ObservableObject {
     /// 共享服务单例（无 UI 依赖）。
     let versionRepository = VersionRepository.shared
     let downloadService = DownloadService.shared
+    let launchService = LaunchService.shared
+    let diagnosticsService = DiagnosticsService.shared
+    let feedbackBundleService = FeedbackBundleService.shared
+
+    // 管理域服务（Batch C）
+    let dependencyResolver = DependencyResolver.shared
+    let worldBackupService = WorldBackupService.shared
+    let modpackService = ModpackService.shared
+
+    // 账户/联机/工具服务（Batch D）
+    let authService = AuthService.shared
+    let yggdrasilAuthService = YggdrasilAuthService.shared
+    let multiplayerService = MultiplayerService.shared
+    let diagnosticsRuleService = DiagnosticsRuleService.shared
+    let layoutShareCodec = LayoutShareCodec.shared
+    let skinPreviewService = SkinPreviewService.shared
 
     init() {
         Logging.note("依赖装配容器已构造")

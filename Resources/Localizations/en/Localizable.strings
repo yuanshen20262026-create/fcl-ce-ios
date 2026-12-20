@@ -1,0 +1,13 @@
+/* FCL-CE iOS English strings */
+"launch" = "Launch";
+"versions" = "Versions";
+"download" = "Download";
+"manage" = "Manage";
+"accounts" = "Accounts";
+"multiplayer" = "Multiplayer";
+"tools" = "Tools";
+"settings" = "Settings";
+"launcher_only" = "Launcher only";
+"not_official" = "Unofficial community build, not affiliated with FCL-Team";
+"fcl_credit" = "Original project credit: FCL-Team";
+"gpl" = " GPL-3.0 license";

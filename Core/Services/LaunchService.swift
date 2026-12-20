@@ -11,7 +11,7 @@ final class LaunchService {
     }
 
     /// 构造 Java 启动参数（骨架）。
-    /// TODO(T04): 追加 libraries classpath、主类、游戏目录与 --username/--token 认证参数。
+    /// TODO(Batch E): 追加 libraries classpath、主类与 --username/--token 认证参数。
     func buildCommand(profile: LauncherProfile, options: LaunchOptions, accessToken: String) -> [String] {
         var parts: [String] = []
         parts.append(contentsOf: options.extraJvmArguments)
@@ -20,8 +20,26 @@ final class LaunchService {
         parts.append("-Dfclce.profile=\(profile.identifier)")
         parts.append("-Dfclce.renderer=\(options.renderer.rawValue)")
         parts.append("-Dfclce.gameDir=\(options.gameDirectoryName)")
-        _ = accessToken
+        if !accessToken.isEmpty {
+            parts.append("-Dfclce.hasToken=1")
+        }
         return parts
+    }
+
+    /// 生成 options.txt（V-01）：按公开键名写入分辨率/全屏/渲染相关设置。
+    func generateOptionsContent(_ options: LaunchOptions) -> String {
+        var lines: [String] = []
+        if options.resolution > 0 {
+            lines.append("overrideWidth:\(options.resolution)")
+            lines.append("overrideHeight:\(options.resolution)")
+        }
+        lines.append("fullscreen:\(options.fullscreen)")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// 降级判定（L-01/L-12）：运行时未集成时恒定返回降级态，禁止静默成功。
+    func isLauncherOnly() -> Bool {
+        true
     }
 
     /// 当前仅预览命令行，不执行任何游戏进程。

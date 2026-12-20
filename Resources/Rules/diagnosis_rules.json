@@ -1,0 +1,30 @@
+[
+  {
+    "identifier": "r-out-of-memory",
+    "pattern": "OutOfMemoryError|Java heap space",
+    "conclusion": "内存不足：游戏堆内存超过设备可用上限。",
+    "remedy": "在版本设置中调低最大堆（Xmx）后重试。",
+    "category": "crash"
+  },
+  {
+    "identifier": "r-level-dat",
+    "pattern": "level.dat.*(corrupt|invalid|failed)",
+    "conclusion": "世界 level.dat 损坏。",
+    "remedy": "从最近备份还原该世界。",
+    "category": "world"
+  },
+  {
+    "identifier": "r-timeout",
+    "pattern": "connection.*timed? ?out",
+    "conclusion": "联机连接超时。",
+    "remedy": "切换延迟更低的节点，或检查网络。",
+    "category": "multiplayer"
+  },
+  {
+    "identifier": "r-renderer",
+    "pattern": "egl.*fail|vulkan.*unsupported",
+    "conclusion": "渲染后端初始化失败。",
+    "remedy": "在渲染器设置中切换到兼容模式。",
+    "category": "renderer"
+  }
+]

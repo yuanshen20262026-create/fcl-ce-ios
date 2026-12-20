@@ -30,6 +30,9 @@ targets:
           - Vendor
     resources:
       - path: Resources/Assets.xcassets
+      - path: Resources/Localizations
+      - path: Resources/Rules
+      - path: Resources/Disclaimers
     info:
       path: App/Info.plist
     entitlements:

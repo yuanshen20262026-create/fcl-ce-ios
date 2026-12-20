@@ -1,0 +1,13 @@
+/* FCL-CE iOS 简体中文文案 */
+"launch" = "启动";
+"versions" = "版本";
+"download" = "下载";
+"manage" = "管理";
+"accounts" = "账户";
+"multiplayer" = "联机";
+"tools" = "工具";
+"settings" = "设置";
+"launcher_only" = "仅启动器模式";
+"not_official" = "社区非官方版，与 FCL-Team 官方无关";
+"fcl_credit" = "原项目署名：FCL-Team";
+"gpl" = " GPL-3.0 开源";

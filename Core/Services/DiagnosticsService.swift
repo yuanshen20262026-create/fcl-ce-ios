@@ -5,6 +5,12 @@ import Foundation
 final class DiagnosticsService {
     static let shared = DiagnosticsService()
 
+    /// 日志行索引：字符偏移 + 行内容（L-05），供虚拟滚动按需取用。
+    struct LineRecord {
+        var offset: Int
+        var text: String
+    }
+
     /// 读取指定通道已有日志并结束流（骨架）。
     func streamLogs(channel: Logging.Channel = .launcher) -> AsyncStream<String> {
         AsyncStream { continuation in
@@ -13,6 +19,22 @@ final class DiagnosticsService {
             continuation.yield(String(data: data, encoding: .utf8) ?? "")
             continuation.finish()
         }
+    }
+
+    /// 按行建立偏移索引（L-05）：避免整份日志反复切分。
+    func indexLines(_ text: String) -> [LineRecord] {
+        var records: [LineRecord] = []
+        var offset = 0
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            records.append(LineRecord(offset: offset, text: String(line)))
+            offset += line.count + 1
+        }
+        return records
+    }
+
+    /// 规则命中结论（L-06）：委托 DiagnosticsRuleService。
+    func conclusions(for text: String) -> [String] {
+        DiagnosticsRuleService.shared.match(text).map { $0.conclusion }
     }
 
     /// 导出脱敏后的诊断包（骨架：当前仅合并两路日志为文本）。
