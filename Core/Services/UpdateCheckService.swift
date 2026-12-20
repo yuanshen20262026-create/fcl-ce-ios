@@ -2,6 +2,10 @@ import Foundation
 
 /// 更新检查（D4 决策）：只产出提示与文档链接，不做应用内更新（D-04/S-01/T-13）。
 final class UpdateCheckService {
+    /// 单例（与项目其它 Service 一致）。
+    static let shared = UpdateCheckService()
+    private init() {}
+
     /// 更新提示模型。
     struct UpdateNotice: Identifiable, Hashable {
         var identifier: String = "notice"

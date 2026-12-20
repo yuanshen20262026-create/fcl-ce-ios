@@ -102,9 +102,11 @@ struct CrashDiagnosisView: View {
     }
 
     private func exportFeedback() {
-        switch FeedbackBundleService.shared.exportFile() {
-        case .success(let url): feedback = "已生成反馈包：\(url.lastPathComponent)"
-        case .failure(let error): feedback = "导出失败：\(error.reason)"
+        do {
+            let url = try FeedbackBundleService.shared.exportFile()
+            feedback = "已生成反馈包：\(url.lastPathComponent)"
+        } catch {
+            feedback = "导出失败：\(error.localizedDescription)"
         }
     }
 }
