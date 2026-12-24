@@ -118,7 +118,7 @@ struct LaunchView: View {
     }
 
     private var navigationLinks: some View {
-        EmptyView()
+        NavigationLink("运行时自检") { RuntimeSelfCheckView() }
     }
 
     private func startLaunch() {

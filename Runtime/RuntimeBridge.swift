@@ -1,6 +1,6 @@
 import Foundation
 
-/// 运行时状态机；本壳停留在 notIntegrated，真机 spike 后扩展。
+/// 运行时状态机；M2 停留在 notIntegrated，JVM 集成属后续里程碑。
 enum RuntimeStatus: String {
     case idle
     case starting
@@ -16,6 +16,7 @@ enum RuntimeUnavailability: String {
     case jitUnavailable
     case graphicsUnsupported
     case inputBridgePending
+    case jvmNotIntegrated
 
     /// 面向用户的可读原因。
     var reason: String {
@@ -28,6 +29,8 @@ enum RuntimeUnavailability: String {
             return "图形栈不可用，需渲染后端 spike"
         case .inputBridgePending:
             return "输入桥接尚未接入"
+        case .jvmNotIntegrated:
+            return "JVM 尚未集成（M2 仅提供底层能力探测与事件分发，不启动游戏进程）"
         }
     }
 }
@@ -41,20 +44,24 @@ protocol RuntimeBridging: AnyObject {
     func capability() -> RuntimeCapability
 }
 
-/// 占位实现：不启动任何 JVM，仅做状态记录与能力快照（真机 spike 后替换）。
+/// M2 桥接实现：能力位来自真实探测，但启动许可恒为失败（禁止静默成功）。
 final class RuntimeBridge: RuntimeBridging {
     private(set) var currentStatus: RuntimeStatus = .notIntegrated
 
-    /// 当前能力快照：恒为仅启动器模式。
-    private let snapshot = RuntimeCapability.launcherOnly
-
     func start(command: [String], environment: [String: String]) async -> Result<Void, FclError> {
         _ = environment
-        Logging.note("运行时未集成，忽略启动请求（命令 \(command.count) 段）")
+        let snapshot = buildSnapshot()
+        let reason = "\(RuntimeUnavailability.jvmNotIntegrated.reason)；能力快照：\(snapshot.summary())"
+        Logging.structured("运行时未集成，拒绝启动", fields: [
+            "commandSegments": "\(command.count)",
+            "capability": snapshot.summary(),
+            "gameRuntimeReady": "\(snapshot.isGameRuntimeReady())"
+        ])
+        currentStatus = .notIntegrated
         return .failure(FclError.make(
             "RUNTIME_NOT_INTEGRATED",
-            RuntimeUnavailability.notIntegrated.reason,
-            suggestion: "查阅 docs/DISTRIBUTION.md 了解侧载与 JIT 引导"
+            reason,
+            suggestion: "查阅 docs/DISTRIBUTION.md 了解侧载与 JIT 引导；打开「运行时自检」查看真实探测证据"
         ))
     }
 
@@ -67,6 +74,25 @@ final class RuntimeBridge: RuntimeBridging {
     }
 
     func capability() -> RuntimeCapability {
-        return snapshot
+        return buildSnapshot()
+    }
+
+    /// 聚合三路真实探测结果，生成能力快照。
+    /// 注意：`jvmIntegrated` 恒为 false，故 `isGameRuntimeReady()` 恒为 false。
+    private func buildSnapshot() -> RuntimeCapability {
+        let graphicsProbe = MetalSurface.probeGraphicsCapability()
+        let jitReport = JitManager.shared.probeDetailed()
+        let inputSnapshot = InputBridge.shared.snapshot()
+        return RuntimeCapability(
+            jit: jitReport.capability.isUsable,
+            graphics: graphicsProbe.pipelineAvailable,
+            input: true,
+            relay: false,
+            jvmIntegrated: false,
+            jitDetail: jitReport.conclusion,
+            graphicsDetail: graphicsProbe.summary(),
+            inputDetail: "\(inputSnapshot.summary())（仅事件分发管线，未注入游戏）",
+            probedAt: Date()
+        )
     }
 }

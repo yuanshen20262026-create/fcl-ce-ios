@@ -85,6 +85,7 @@ struct SettingsView: View {
                     NavigationLink("文件浏览") {
                         FileBrowserView()
                     }
+                    NavigationLink("运行时自检") { RuntimeSelfCheckView() }
                 }
                 Section("关于") {
                     NavigationLink("关于 FCL-CE") { AboutView() }

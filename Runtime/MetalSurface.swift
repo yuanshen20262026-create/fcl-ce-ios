@@ -1,9 +1,122 @@
 import UIKit
 import QuartzCore
+import Metal
 
-/// Metal 画面承载视图（框架骨架）。
-/// 只创建并配置 CAMetalLayer 承载层，不创建任何 Metal 资源、不提交任何帧。
+/// Metal 表面运行状态。
+enum MetalSurfaceState: String {
+    case idle
+    case rendering
+    case paused
+    case deviceUnavailable
+    case pipelineFailed
+    case stopped
+}
+
+/// Metal 表面遥测快照（值语义，供 UI 展示与诊断）。
+struct MetalSurfaceSnapshot {
+    var state: MetalSurfaceState = .idle
+    var deviceName: String? = nil
+    var rendererName: String = ""
+    var frameCount: UInt64 = 0
+    var lastFrameAt: Date? = nil
+    var pauseReason: String? = nil
+    var errorMessage: String? = nil
+
+    /// 人类可读的成帧状态摘要。
+    func summary() -> String {
+        var parts: [String] = [
+            "state=\(state.rawValue)",
+            "renderer=\(rendererName.isEmpty ? "未绑定" : rendererName)",
+            "device=\(deviceName ?? "无")",
+            "frame=\(frameCount)"
+        ]
+        if let pauseReason = pauseReason, !pauseReason.isEmpty {
+            parts.append("pauseReason=\(pauseReason)")
+        }
+        if let errorMessage = errorMessage, !errorMessage.isEmpty {
+            parts.append("error=\(errorMessage)")
+        }
+        return parts.joined(separator: "；")
+    }
+}
+
+/// Metal 表面遥测（ObservableObject + @Published，iOS 13+/14+ 公开特性）。
+/// 只在主线程更新，驱动 SwiftUI 自检视图实时刷新帧计数与状态。
+final class MetalSurfaceTelemetry: ObservableObject {
+    @Published private(set) var snapshot: MetalSurfaceSnapshot
+
+    init(snapshot: MetalSurfaceSnapshot = MetalSurfaceSnapshot()) {
+        self.snapshot = snapshot
+    }
+
+    func update(_ snapshot: MetalSurfaceSnapshot) {
+        self.snapshot = snapshot
+    }
+}
+
+/// 静态图形能力探测结果（无 UIView 场景下供 RuntimeBridge.capability() 调用）。
+struct MetalGraphicsProbe {
+    var deviceAvailable: Bool = false
+    var pipelineAvailable: Bool = false
+    var deviceName: String? = nil
+    var failureReason: String? = nil
+
+    /// 人类可读的图形探测摘要。
+    func summary() -> String {
+        var text = "deviceAvailable=\(deviceAvailable) pipelineAvailable=\(pipelineAvailable) device=\(deviceName ?? "无")"
+        if let failureReason = failureReason, !failureReason.isEmpty {
+            text += " failureReason=\(failureReason)"
+        }
+        return text
+    }
+}
+
+/// 内联 Metal shader 编译失败原因（只用于本地错误处理与日志）。
+private enum MetalSurfaceError: LocalizedError {
+    case shaderFunctionMissing(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .shaderFunctionMissing(let name):
+            return "内联 shader 缺少函数：\(name)"
+        }
+    }
+}
+
+/// Metal 画面承载视图（M2：真实 MTLDevice / CAMetalLayer / 渲染管线 / 固定色帧）。
+/// 以 `CADisplayLink(target:selector:)` 按显示刷新率提交纯色全屏三角形帧，
+/// 处理设备不可用、bounds 变化、前后台切换与内存警告；绝不宣称游戏画面已渲染。
 final class MetalSurface: UIView {
+    /// 内联 Metal shader（全屏三角形 + 固定色；避免新增 .metal 编译阶段）。
+    /// 颜色与 `clearColor` 一致，清屏与绘制双重保证不会出现黑屏。
+    private static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct FclVertexOut {
+        float4 position [[position]];
+    };
+
+    vertex FclVertexOut fcl_vertex(uint vid [[vertex_id]]) {
+        FclVertexOut out;
+        // 覆盖整个 NDC 的单个大三角形：(-1,-1)、(3,-1)、(-1,3)。
+        float x = (vid == 1) ? 3.0 : -1.0;
+        float y = (vid == 2) ? 3.0 : -1.0;
+        out.position = float4(x, y, 0.0, 1.0);
+        return out;
+    }
+
+    fragment float4 fcl_fragment() {
+        return float4(0.12, 0.35, 0.68, 1.0);
+    }
+    """
+
+    /// 固定清屏色（与内联 shader 输出一致，M2 验收用非黑屏色）。
+    private static let clearColor = MTLClearColor(red: 0.12, green: 0.35, blue: 0.68, alpha: 1.0)
+
+    /// 遥测节流间隔（帧）：首帧必报，此后每 30 帧回报一次。
+    private static let telemetryThrottleFrames: UInt64 = 30
+
     /// 用 CAMetalLayer 作为 backing layer（QuartzCore，iOS 15 可用）。
     override class var layerClass: AnyClass {
         return CAMetalLayer.self
@@ -14,29 +127,343 @@ final class MetalSurface: UIView {
         return layer as! CAMetalLayer
     }
 
+    /// 渲染后端名称（仅用于日志/遥测标识，不初始化 GL4ES/MoltenVK）。
+    private(set) var rendererName: String = ""
+    /// 遥测接收者（弱持有，避免循环引用）。
+    weak var telemetry: MetalSurfaceTelemetry?
+
+    private(set) var device: MTLDevice?
+    private(set) var commandQueue: MTLCommandQueue?
+    private(set) var pipelineState: MTLRenderPipelineState?
+    private(set) var displayLink: CADisplayLink?
+
+    private var state: MetalSurfaceState = .idle
+    private var frameCount: UInt64 = 0
+    private var lastFrameAt: Date? = nil
+    private var pauseReason: String? = nil
+    private var errorMessage: String? = nil
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        configurePlaceholder()
+        commonInit()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        configurePlaceholder()
+        commonInit()
     }
 
-    /// 绑定渲染后端名称（占位：仅记录，不创建渲染管线）。
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    // MARK: - 公共生命周期
+
+    /// 启动 Metal 资源与 CADisplayLink。重复调用安全。
+    func start() {
+        guard displayLink == nil else {
+            return
+        }
+        guard setupMetal() else {
+            publishSnapshot()
+            return
+        }
+        let link = CADisplayLink(target: self, selector: #selector(renderFrame(_:)))
+        link.preferredFramesPerSecond = 60
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        state = .rendering
+        pauseReason = nil
+        errorMessage = nil
+        publishSnapshot()
+        Logging.structured("MetalSurface 已启动", fields: ["snapshot": snapshot().summary()])
+    }
+
+    /// 停止帧提交并释放 displayLink；资源保留以便再次 start()。
+    func stop() {
+        displayLink?.invalidate()
+        displayLink = nil
+        state = .stopped
+        pauseReason = nil
+        publishSnapshot()
+        Logging.note("MetalSurface 已停止：\(snapshot().summary())")
+    }
+
+    /// 绑定渲染后端名称（仅记录并回传遥测，不创建第三方渲染后端）。
     func attachRenderer(named name: String) {
-        accessibilityLabel = "渲染表面（未集成）：\(name)"
-        // TODO(runtime spike): 依据后端创建 MTLDevice / 渲染管线并提交帧。
+        rendererName = name
+        accessibilityLabel = "渲染表面（M2 纯色帧）：\(name)"
+        publishSnapshot()
     }
 
-    /// 仅配置承载层属性，不涉及真实渲染。
-    private func configurePlaceholder() {
-        backgroundColor = .black
+    /// 当前成帧状态快照。
+    func snapshot() -> MetalSurfaceSnapshot {
+        return MetalSurfaceSnapshot(
+            state: state,
+            deviceName: device?.name,
+            rendererName: rendererName,
+            frameCount: frameCount,
+            lastFrameAt: lastFrameAt,
+            pauseReason: pauseReason,
+            errorMessage: errorMessage
+        )
+    }
+
+    // MARK: - 静态图形能力探测
+
+    /// 无 UIView 场景下探测 MTLDevice 与内联 shader 渲染管线是否可用。
+    /// 任何失败均保守降级并记录错误日志，绝不伪造「可用」。
+    static func probeGraphicsCapability() -> MetalGraphicsProbe {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            let probe = MetalGraphicsProbe(
+                deviceAvailable: false,
+                pipelineAvailable: false,
+                deviceName: nil,
+                failureReason: "MTLCreateSystemDefaultDevice() 返回 nil"
+            )
+            Logging.error("图形能力探测失败：\(probe.summary())")
+            return probe
+        }
+        do {
+            _ = try compilePipeline(device: device)
+            let probe = MetalGraphicsProbe(
+                deviceAvailable: true,
+                pipelineAvailable: true,
+                deviceName: device.name,
+                failureReason: nil
+            )
+            Logging.structured("图形能力探测成功", fields: ["device": device.name, "pipeline": "inline-shader"])
+            return probe
+        } catch {
+            let probe = MetalGraphicsProbe(
+                deviceAvailable: true,
+                pipelineAvailable: false,
+                deviceName: device.name,
+                failureReason: "\(error)"
+            )
+            Logging.error("图形管线探测失败：\(probe.summary())")
+            return probe
+        }
+    }
+
+    // MARK: - 初始化与布局
+
+    private func commonInit() {
+        backgroundColor = UIColor(red: 0.12, green: 0.35, blue: 0.68, alpha: 1.0)
         isUserInteractionEnabled = false
-        accessibilityLabel = "渲染表面（未集成）"
+        accessibilityLabel = "渲染表面（M2 纯色帧）"
         metalLayer.contentsScale = UIScreen.main.scale
         metalLayer.isOpaque = true
         metalLayer.framebufferOnly = true
+        metalLayer.pixelFormat = .bgra8Unorm
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(didReceiveMemoryWarningNotification),
+            name: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil
+        )
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateDrawableSize()
+    }
+
+    // MARK: - Metal 资源装配
+
+    /// 创建 MTLDevice / CAMetalLayer.device / commandQueue / pipelineState。
+    /// - Returns: 资源是否全部就绪；失败时已设置 state 与 errorMessage。
+    private func setupMetal() -> Bool {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            state = .deviceUnavailable
+            errorMessage = "MTLCreateSystemDefaultDevice() 返回 nil"
+            Logging.error("MTLDevice 不可用：\(errorMessage ?? "")")
+            return false
+        }
+        self.device = device
+        metalLayer.device = device
+        metalLayer.pixelFormat = .bgra8Unorm
+        metalLayer.contentsScale = UIScreen.main.scale
+        metalLayer.isOpaque = true
+        metalLayer.framebufferOnly = true
+
+        guard let queue = device.makeCommandQueue() else {
+            state = .pipelineFailed
+            errorMessage = "MTLDevice.makeCommandQueue() 返回 nil"
+            Logging.error("Metal 命令队列创建失败：\(errorMessage ?? "")")
+            return false
+        }
+        commandQueue = queue
+
+        guard buildPipeline() else {
+            return false
+        }
+        updateDrawableSize()
+        return true
+    }
+
+    /// 编译内联 shader 并创建渲染管线状态。
+    private func buildPipeline() -> Bool {
+        guard let device = device else {
+            state = .deviceUnavailable
+            errorMessage = "MTLDevice 尚未就绪"
+            return false
+        }
+        do {
+            pipelineState = try Self.compilePipeline(device: device)
+            return true
+        } catch {
+            state = .pipelineFailed
+            errorMessage = "渲染管线创建失败：\(error)"
+            Logging.error("Metal 渲染管线创建失败：\(errorMessage ?? "")")
+            return false
+        }
+    }
+
+    /// 内联 shader 编译与渲染管线创建的唯一实现（实例成帧与静态探测共用）。
+    private static func compilePipeline(device: MTLDevice) throws -> MTLRenderPipelineState {
+        let library = try device.makeLibrary(source: shaderSource, options: nil)
+        guard let vertexFunction = library.makeFunction(name: "fcl_vertex") else {
+            throw MetalSurfaceError.shaderFunctionMissing("fcl_vertex")
+        }
+        guard let fragmentFunction = library.makeFunction(name: "fcl_fragment") else {
+            throw MetalSurfaceError.shaderFunctionMissing("fcl_fragment")
+        }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = vertexFunction
+        descriptor.fragmentFunction = fragmentFunction
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        return try device.makeRenderPipelineState(descriptor: descriptor)
+    }
+
+    /// 同步 drawableSize；宽高任一 <= 0 时不提交（避免 layout 中途零尺寸）。
+    private func updateDrawableSize() {
+        let scale = metalLayer.contentsScale > 0 ? metalLayer.contentsScale : UIScreen.main.scale
+        let width = bounds.width * scale
+        let height = bounds.height * scale
+        guard width > 0, height > 0 else {
+            return
+        }
+        metalLayer.drawableSize = CGSize(width: width, height: height)
+    }
+
+    // MARK: - 每帧渲染
+
+    /// CADisplayLink 回调（主线程）：清屏为固定色并绘制全屏三角形后 commit。
+    @objc private func renderFrame(_ link: CADisplayLink) {
+        _ = link
+        guard state == .rendering,
+              let commandQueue = commandQueue,
+              let pipelineState = pipelineState,
+              let drawable = metalLayer.nextDrawable() else {
+            return
+        }
+
+        let passDescriptor = MTLRenderPassDescriptor()
+        passDescriptor.colorAttachments[0].texture = drawable.texture
+        passDescriptor.colorAttachments[0].loadAction = .clear
+        passDescriptor.colorAttachments[0].storeAction = .store
+        passDescriptor.colorAttachments[0].clearColor = Self.clearColor
+
+        guard let commandBuffer = commandQueue.makeCommandBuffer(),
+              let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
+            Logging.error("Metal 命令缓冲或编码器创建失败，本帧跳过")
+            return
+        }
+        encoder.setRenderPipelineState(pipelineState)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        commandBuffer.present(drawable)
+        commandBuffer.commit()
+
+        frameCount += 1
+        lastFrameAt = Date()
+
+        // 首帧必记日志，之后按 30 帧节流，避免刷盘。
+        if frameCount == 1 || frameCount % Self.telemetryThrottleFrames == 0 {
+            Logging.structured("Metal 帧提交成功", fields: [
+                "frame": "\(frameCount)",
+                "device": device?.name ?? "无",
+                "renderer": rendererName.isEmpty ? "未绑定" : rendererName
+            ])
+            publishSnapshot()
+        }
+    }
+
+    // MARK: - 生命周期与内存警告
+
+    @objc private func appDidEnterBackground() {
+        pauseForBackground()
+    }
+
+    @objc private func appWillEnterForeground() {
+        resumeForForeground()
+    }
+
+    @objc private func didReceiveMemoryWarningNotification() {
+        handleMemoryWarning()
+    }
+
+    /// 进入后台时暂停 displayLink（保留资源，不 invalidate）。
+    private func pauseForBackground() {
+        guard displayLink != nil, state == .rendering else {
+            return
+        }
+        displayLink?.isPaused = true
+        state = .paused
+        pauseReason = "应用进入后台"
+        publishSnapshot()
+        Logging.note("MetalSurface 已暂停：\(pauseReason ?? "")")
+    }
+
+    /// 回到前台时恢复 displayLink；已 stop() 的表面不自动复活。
+    private func resumeForForeground() {
+        guard let link = displayLink, state == .paused, pauseReason == "应用进入后台" else {
+            return
+        }
+        link.isPaused = false
+        state = .rendering
+        pauseReason = nil
+        publishSnapshot()
+        Logging.note("MetalSurface 已恢复前台成帧")
+    }
+
+    /// 收到内存警告时暂停并标记 .paused，等待显式恢复或重建。
+    private func handleMemoryWarning() {
+        guard displayLink != nil else {
+            return
+        }
+        displayLink?.isPaused = true
+        state = .paused
+        pauseReason = "收到系统内存警告"
+        publishSnapshot()
+        Logging.structured("MetalSurface 因内存警告暂停", fields: ["snapshot": snapshot().summary()])
+    }
+
+    /// 主线程回传遥测快照。
+    private func publishSnapshot() {
+        let current = snapshot()
+        if Thread.isMainThread {
+            telemetry?.update(current)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.telemetry?.update(current)
+            }
+        }
     }
 }
