@@ -246,7 +246,7 @@ final class JitManager {
     /// 2) 失败则退化为 mmap(RW) + mprotect(RWX)；
     /// 3) 立即 munmap，绝不写入或执行映射页。
     private func probeExecutableMemory() -> ExecutableMemoryProbe {
-        let pageSize = getpagesize()
+        let pageSize = Int(getpagesize())
         guard pageSize > 0 else {
             return .unknown
         }
