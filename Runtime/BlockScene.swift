@@ -72,8 +72,8 @@ enum BlockScene {
         let perspective: [Float] = [
             focal / aspect, 0, 0, 0,
             0, focal, 0, 0,
-            0, 0, focal / (near - far), -1,
-            0, 0, focal * near / (near - far), 0
+            0, 0, far / (near - far), -1,
+            0, 0, far * near / (near - far), 0
         ]
 
         // 双轴旋转：Y 轴 0.5 rad/s，X 轴 0.3 rad/s。

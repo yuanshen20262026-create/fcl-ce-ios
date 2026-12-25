@@ -428,7 +428,7 @@ final class MetalSurface: UIView {
             }
             depthAttachment.texture = depthTexture
             depthAttachment.loadAction = .clear
-            depthAttachment.storeAction = .dontStore
+            depthAttachment.storeAction = .dontCare
             depthAttachment.clearDepth = 1.0
             activeCubeRenderer = cubeRenderer
         }

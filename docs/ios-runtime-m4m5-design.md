@@ -616,7 +616,7 @@ sequenceDiagram
     GSH->>MS: makeUIView → renderMode=.cubeSelfCheck + start()
     MS->>MT: setupMetal(): MTLDevice + CAMetalLayer + makeCommandQueue()
     MS->>CR: CubeRenderer(device:) throws
-    CR->>MT: makeLibrary(source: fcl_cube_vertex/fcl_cube_fragment) + makeRenderPipelineState(depthStencilPixelFormat=.depth32Float)
+    CR->>MT: makeLibrary(source: fcl_cube_vertex/fcl_cube_fragment) + makeRenderPipelineState(depthAttachmentPixelFormat=.depth32Float)
     CR->>MT: makeDepthStencilState(compare=.less, depthWriteEnabled=true)
     CR->>BS: cubeVertices / cubeIndices
     BS-->>CR: 24 顶点(6 floats stride=24) + 36 uint16 索引
@@ -744,7 +744,7 @@ sequenceDiagram
 - **实现要点**：
   1. `RendererPolicy.swift`：新增 `IntegrationStatus`、`VendorComponentRequirement`、`GraphicsChainNode`、`GraphicsTranslationChain`；`chain(for backend:)` 按后端返回 OpenGL → GL4ES(MIT) → MetalANGLE(BSD-3-Clause)/MoltenVK(Apache-2.0，已弃用、社区维护) → Metal 的有序节点与 Vendor 依赖清单，每项 `status = .notIntegrated`，`anyBinaryBundled = false`，`integrated = .notIntegrated`；`note(for:)` 同步诚实文案（含「未集成、未打包任何二进制」）；保留 `recommended(for:hint:)` 原行为。
   2. `BlockScene.swift`：纯数据 6 面 24 顶点（`position(3) + color(3)` 展平 `[Float]`、stride 24B）+ 36 个 `UInt16` 索引（逆时针绕序、背面剔除友好）；`static mvpColumnMajor(timeSeconds: Double, aspectRatio: Float) -> [Float]` 纯函数生成列主序透视 × 双轴旋转 MVP；`honestLabel() = "M4 几何自检立方体（非 MC 方块 / 非游戏画面）"`。
-  3. `CubeRenderer.swift`：内联 shader `fcl_cube_vertex`（`[[attribute(0)]] position`、`[[attribute(1)]] color`、`constant float4x4 &mvp [[buffer(1)]]`）/ `fcl_cube_fragment`；`init(device:)` 编译 pipeline（`vertexDescriptor` stride 24、attribute 0/1 float3 offset 0/12、`colorAttachments[0].pixelFormat = .bgra8Unorm`、`depthStencilPixelFormat = .depth32Float`）、创建 `MTLDepthStencilState`（`.less` + `isDepthWriteEnabled = true`）、创建顶点/索引 `MTLBuffer`；`rebuildDepthTexture(_:)` 在宽高 > 0 时创建 `.depth32Float` renderTarget 纹理；`encode(encoder:drawableSize:)` 设置 pipeline/depthState/vertexBuffer/`setVertexBytes(mvp, length: 64, index: 1)` 后 `drawIndexedPrimitives(.triangle, 36, .uint16, indexBuffer, 0)`；所有失败抛错，不静默成功。
+  3. `CubeRenderer.swift`：内联 shader `fcl_cube_vertex`（`[[attribute(0)]] position`、`[[attribute(1)]] color`、`constant float4x4 &mvp [[buffer(1)]]`）/ `fcl_cube_fragment`；`init(device:)` 编译 pipeline（`vertexDescriptor` stride 24、attribute 0/1 float3 offset 0/12、`colorAttachments[0].pixelFormat = .bgra8Unorm`、`depthAttachmentPixelFormat = .depth32Float`）、创建 `MTLDepthStencilState`（`.less` + `isDepthWriteEnabled = true`）、创建顶点/索引 `MTLBuffer`；`rebuildDepthTexture(_:)` 在宽高 > 0 时创建 `.depth32Float` renderTarget 纹理；`encode(encoder:drawableSize:)` 设置 pipeline/depthState/vertexBuffer/`setVertexBytes(mvp, length: 64, index: 1)` 后 `drawIndexedPrimitives(.triangle, 36, .uint16, indexBuffer, 0)`；所有失败抛错，不静默成功。
   4. `MetalSurface.swift`：新增 `var renderMode: MetalRenderMode = .colorFrame`；`buildPipeline()` 在 `.cubeSelfCheck` 模式初始化 `CubeRenderer` 并复用深度纹理；`renderFrame` 按模式：`.colorFrame` 完全保持 M2 全屏三角形纯色帧，`.cubeSelfCheck` 设置 `depthAttachment`（clearDepth=1.0）并委托 `CubeRenderer.encode`；更新 `accessibilityLabel` 与日志文案为「M4 几何自检，非游戏画面」；失败一律 `.pipelineFailed` + error 日志。
   5. `GameSurfaceHostingView.swift`：新增 `var renderMode: MetalRenderMode = .colorFrame`，在 `makeUIView`/`updateUIView` 同步到 `MetalSurface`。
 - **验收**：`macos-latest` 编译通过；`.colorFrame` 回归 M2 行为不变；`.cubeSelfCheck` 的 Metal 资源创建/深度纹理/编码路径完整且失败显式降级；无第三方库、无 `.metal` 文件；所有文案不宣称游戏画面。

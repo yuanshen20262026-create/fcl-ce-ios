@@ -87,7 +87,7 @@ final class CubeRenderer {
         descriptor.vertexFunction = vertexFunction
         descriptor.fragmentFunction = fragmentFunction
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        descriptor.depthStencilPixelFormat = .depth32Float
+        descriptor.depthAttachmentPixelFormat = .depth32Float
 
         let vertexDescriptor = MTLVertexDescriptor()
         vertexDescriptor.attributes[0].format = .float3

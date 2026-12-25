@@ -144,7 +144,7 @@ struct DisplayInputForwardingContract: Equatable {
                 x: x,
                 y: y
             )
-        case .gyroscope(let x, let y, let z):
+        case .gyroscope(let x, _, let z):
             return DisplayInputCommand(
                 symbol: "",
                 glfwCode: nil,
