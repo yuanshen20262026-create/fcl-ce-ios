@@ -106,6 +106,25 @@ final class InputBridge {
         return KeycodeMap.shared.glfwCode(for: symbol)
     }
 
+    /// M4 输入转发契约（纯映射，未注入游戏）：`injectionEnabled` 恒 false。
+    func forwardingContract() -> DisplayInputForwardingContract {
+        return DisplayInputForwardingContract(
+            requiredNativeInputSymbols: [
+                "fcl_input_inject_key",
+                "fcl_input_inject_pointer",
+                "fcl_input_inject_gamepad",
+                "fcl_input_inject_gyroscope"
+            ],
+            injectionEnabled: false,
+            injectionStatus: "仅契约映射，未注入游戏"
+        )
+    }
+
+    /// 契约映射便捷入口：`InputEvent` → `DisplayInputCommand?`，不调用任何 native 注入接口。
+    func map(_ event: InputEvent) -> DisplayInputCommand? {
+        return forwardingContract().map(event)
+    }
+
     /// 当前事件管线统计快照。
     func snapshot() -> InputBridgeSnapshot {
         lock.lock()

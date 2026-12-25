@@ -373,15 +373,15 @@ sequenceDiagram
 
 | 组件 | 许可证 | 与 GPL-3.0 兼容 | iOS 支持现状 | 版本/来源 | 集成方式 | 修改点 |
 |---|---|---|---|---|---|---|
-| **OpenJDK mobile（静态 libjvm.a, Zero）** | GPL-2.0 **+ Classpath Exception (CPE)** | ✅ 兼容（CPE 允许链接其他代码不传染；注意 GPL-2.0-only 部分须依赖 CPE 条款） | ✅ 官方支持 arm64 静态构建（[公告](https://mail.openjdk.org/archives/list/mobile-dev@openjdk.org/message/HCUOXAZZI3HCUGLZR7M4ILZ6UOOEGZSE/)） | `openjdk/mobile` 仓库；[官方 iOS 页](https://openjdk.org/projects/mobile/ios.html) | 静态 `libjvm.a` + classlibs | 记录构建脚本与补丁；附 CPE 全文 |
-| **Pojav/Amethyst 系 OpenJDK 8/17/21** | ⚠️ **GPL-2.0-only**（@Diatrus iOS port 为 GPLv2，[来源](https://gitee.com/zhaodan_admin/PojavLauncher_iOS)） | ⚠️ **高风险**：GPL-2.0-only 与 GPL-3.0 **不兼容**，引入会使整体须按 GPL-2.0 发布 → 法务复核或改用上行 CPE 版本 | ✅ 已证实可跑 MC（[Amethyst](https://github.co.uk/orgs/AngelAuraMC/repositories)） | `angelauramc-openjdk-build` 构建产物 | 预编译静态 JRE | 仅在确认合规后引入；否则优先 OpenJDK mobile CPE 版 |
+| **OpenJDK mobile（静态 libjvm.a, Zero）** | GPL-2.0 **+ Classpath Exception (CPE)** | ⚠️ **HotSpot 核心 GPL-2.0-only 不带 CPE，须律师复核/架构隔离后判定**（法务复核 §2.2 更正：CPE 只覆盖带指定声明的类库文件，不覆盖 `libjvm`，不能自动消解与 GPL-3.0 的冲突；JRE 不进 IPA、用户按需独立下载、保持独立程序/独立分发） | ✅ 官方支持 arm64 静态构建（[公告](https://mail.openjdk.org/archives/list/mobile-dev@openjdk.org/message/HCUOXAZZI3HCUGLZR7M4ILZ6UOOEGZSE/)） | `openjdk/mobile` 仓库；[官方 iOS 页](https://openjdk.org/projects/mobile/ios.html) | 静态 `libjvm.a` + classlibs（须架构隔离，不以 JNI 链入启动器 Mach-O） | 记录构建脚本与补丁；附 CPE 与 Assembly Exception 全文、满足 GPLv2 §3 源码等价访问/≥3 年书面要约 |
+| **Pojav/Amethyst 系 OpenJDK 8/17/21** | ⚠️ **GPL-2.0-only**（@Diatrus iOS port 为 GPLv2，[来源](https://gitee.com/zhaodan_admin/PojavLauncher_iOS)） | ⚠️ **高风险**：GPL-2.0-only 与 GPL-3.0 **不兼容**，引入会使整体须按 GPL-2.0 发布 → 法务复核或架构隔离（冲突根源是 HotSpot 的 GPL-2.0-only，非「Pojav 系专有」，即使换官方/Corretto 上游依旧存在）；剔除 8 个 Lucida 专有字体 | ✅ 已证实可跑 MC（[Amethyst](https://github.co.uk/orgs/AngelAuraMC/repositories)） | `angelauramc-openjdk-build` 构建产物 | 预编译静态 JRE | 仅在确认合规后引入；JRE 不进 IPA |
 | **GL4ES** | **MIT** | ✅ 兼容（permissive，保留版权） | ✅ Pojav 使用（[来源](https://gitee.com/zhaodan_admin/PojavLauncher_iOS)） | `ptitSeb/gl4es` | 源码/静态库 | 保留 MIT 声明 |
-| **MetalANGLE / ANGLE** | **BSD-3-Clause**（Pojav 标 BSD-2.0，[来源](https://gitee.com/zhaodan_admin/PojavLauncher_iOS)） | ✅ 兼容（permissive） | ✅ OpenGL ES on Metal，Pojav 已验证（[TribesPad 合规表](https://github.com/chrissotraidis/tribespad/raw/refs/heads/main/docs/THIRD-PARTY.md)） | `kakashidinho/metalangle` / ANGLE | 静态 framework | 保留 BSD 声明 |
+| **MetalANGLE / ANGLE** | **BSD-3-Clause**（法务复核 §2.5 实测更正：上游 `kakashidinho/metalangle/LICENSE` 为 BSD-3-Clause，**非**早期误记的 BSD-2.0） | ✅ 兼容（permissive） | ✅ OpenGL ES on Metal，Pojav 已验证（[TribesPad 合规表](https://github.com/chrissotraidis/tribespad/raw/refs/heads/main/docs/THIRD-PARTY.md)） | `kakashidinho/metalangle` / ANGLE | 静态 framework | 保留 BSD 三条款与非背书声明 |
 | **MoltenVK** | **Apache-2.0** | ✅ 兼容 GPL-3.0（one-way），保留 NOTICE + 专利条款 | ✅ iOS 仍推荐（KosmicKrisp 不支持 iOS），但已被 Khronos 弃用、社区维护（[Khronos](https://www.khronos.org/blog/from-portability-to-conformance-a-new-chapter-for-layered-vulkan-on-apple)） | `KhronosGroup/MoltenVK` 1.4.x | 静态库 | 保留 NOTICE；标注弃用风险 |
 | **LWJGL / LWJGL3** | **BSD-3-Clause** | ✅ 兼容 | ✅ Pojav 定制版（[Amethyst lwjgl3](https://github.co.uk/AngelAuraMC)） | `lwjgl3` 3.3.x | 源码 + JNI 绑定 | 保留 BSD 声明 |
-| **OpenAL Soft** | **LGPL-2.0-or-later**（HRTF 数据集 Apache-2.0） | ✅ 兼容（LGPL ≥2.0 可选 GPL-3.0 条款），**优先静态链接并提供目标文件以便替换** | ✅ 支持 iOS + CoreAudio 后端（[官网](https://openal-soft.org/)） | `kcat/openal-soft` 1.25.x | 静态库（注意 LGPL 义务，见 §5.2） | 保留 LGPL 全文 + 可替换目标文件 |
+| **OpenAL Soft** | **LGPL-2.0-or-later**（HRTF 数据集 Apache-2.0） | ✅ 兼容（LGPL ≥2.0 可选 GPL-3.0 条款），**优先动态链接；若静态链接则须提供可重链接目标文件 `.o` + 链接脚本（LGPL-2.0 §6(a)）** | ✅ 支持 iOS + CoreAudio 后端（[官网](https://openal-soft.org/)） | `kcat/openal-soft` 1.25.x | 动态库优先（侧载真机可内嵌动态库）；静态库须附可重链接目标文件（见 §5.2） | 保留 LGPL 全文 + HRTF Apache-2.0 声明 + 可重链接目标文件 |
 | **libffi** | MIT | ✅ 兼容 | ✅ Zero 解释器必需 | `sourceware.org/libffi` | 静态库 | 保留 MIT 声明 |
-| **freetype** | BSD-like（GPLv2 可选） | ✅ 兼容（选 BSD 条款） | ✅ | `freetype.org` | 静态库 | 保留许可声明 |
+| **freetype** | **FTL 或 GPL-2.0（双许可）** | ⚠️ **选 FTL 才兼容 GPL-3.0**（FTL 与 GPL-3.0 兼容、与 GPL-2.0 不兼容；OpenJDK 内部组合须按实际构建核实） | ✅ | `freetype.org` | 静态库 | 保留 FTL 许可声明；核实实际构建选择 |
 | **SDL（可选）** | zlib | ✅ 兼容 | ✅ | `libsdl-org/SDL` | 静态库 | 保留声明 |
 | **ANGLE（直接路径备选）** | BSD-3-Clause | ✅ 兼容 | ⚠️ 需 Metal 后端构建 | Chromium ANGLE | 静态库 | 保留 BSD 声明 |
 
@@ -391,9 +391,9 @@ sequenceDiagram
 |---|---|---|
 | MIT / BSD-2 / BSD-3 / zlib | ✅ 兼容（permissive） | 静态链接 OK；保留版权声明与 LICENSE 全文即可 |
 | Apache-2.0 | ✅ 兼容 GPL-3.0（单向） | 保留 NOTICE、专利授权条款；附 LICENSE 全文 |
-| LGPL-2.0-or-later / LGPL-2.1 | ✅ 兼容（"or later" 允许 GPL-3.0） | **静态链接须提供可替换的目标文件 + 源码获取途径**；动态链接更省事但 iOS 禁用动态库 → 走静态 + 目标文件方案 |
-| GPL-2.0 **+ Classpath Exception** | ✅ 兼容（CPE 隔离传染） | 优先选用；附 CPE 全文 |
-| GPL-2.0-**only** | ❌ **不兼容 GPL-3.0** | 高风险：若引入，整体须按 GPL-2.0 发布；**法务复核前不得合入**；优先改用 CPE 版 OpenJDK |
+| LGPL-2.0-or-later / LGPL-2.1 | ✅ 兼容（"or later" 允许 GPL-3.0） | **优先动态链接**（须随附 LGPL 全文与重链接所需源码/目标代码）；若静态链接须额外提供**可重链接目标文件 `.o` + 链接脚本 + 源码获取途径**。⚠️ **法务复核 §2.5 更正**：「iOS 禁用动态库」对**真机侧载**不准确——侧载 IPA 可内嵌动态库（该 JRE 资产自身即含 33 个 `.dylib`）；仅 **App Store** 审核受 Apple Guideline 2.5.2 / DPLA §3.3.1(B) 对下载/安装/执行代码及 `dlopen` 远程动态库的严格限制。本项目为社区非官方侧载版，**不应以「iOS 禁用动态库」作为唯一合规理由**，须区分侧载真机与 App Store 两种分发场景 |
+| GPL-2.0 **+ Classpath Exception** | ⚠️ **不能自动认定兼容**（法务复核 §2.2 更正） | CPE 仅覆盖源文件头含 Oracle 指定声明的类库文件，**不覆盖 HotSpot `libjvm` 核心（GPL-2.0-only 不带 CPE）**；CPE 不消解 GPL-2.0-only 与 GPL-3.0 的冲突，也不是「CPE 万能论」。须靠**架构隔离（独立程序 / 独立分发，JRE 不进 IPA、不以 JNI 链入启动器 Mach-O）**或**许可调整**并经律师书面复核；附 CPE 全文 + `ASSEMBLY_EXCEPTION` + `THIRD_PARTY_README` |
+| GPL-2.0-**only** | ❌ **不兼容 GPL-3.0** | 高风险：若引入，整体须按 GPL-2.0 发布；**法务复核前不得合入**；冲突根源是 HotSpot 的 GPL-2.0-only（换官方/Corretto 上游依旧存在），不能仅靠「改用带 CPE 的 OpenJDK」规避，须架构隔离或许可调整 |
 | GPL-3.0 | ✅ 同许可证 | 可链接，须保留署名；禁止拷贝其启动器业务代码（违反原创约束） |
 | AGPL-3.0（如 Terracotta） | ⚠️ 义务最重（网络使用亦触发开源） | 非必要不引入；若引入须单独合规审查 |
 
@@ -514,7 +514,7 @@ graph LR
 | S7 | GraalVM native-image 不支持动态类加载、反射需配置、闭世界假设 | [LIMITATIONS.md](https://github.com/Crixalis2013/graal/blob/master/substratevm/LIMITATIONS.md)、[GraalVM Reflection](https://www.graalvm.org/jdk21/reference-manual/native-image/dynamic-features/Reflection/) |
 | S8 | MoltenVK Apache-2.0、2026-10/11 被 Khronos 弃用，KosmicKrisp 不支持 iOS | [Khronos 博客](https://www.khronos.org/blog/from-portability-to-conformance-a-new-chapter-for-layered-vulkan-on-apple) |
 | S9 | GL4ES=MIT、MetalANGLE/ANGLE=BSD、OpenAL Soft=LGPL-2.0+、SDL=zlib | [TribesPad 合规表](https://github.com/chrissotraidis/tribespad/raw/refs/heads/main/docs/THIRD-PARTY.md)、[OpenAL Soft 官网](https://openal-soft.org/) |
-| S10 | Pojav iOS 组件许可证：GL4ES=MIT、MetalANGLE=BSD-2.0、OpenJDK iOS port=GPLv2、LWJGL3=BSD-3 | [PojavLauncher_iOS 许可证清单](https://gitee.com/zhaodan_admin/PojavLauncher_iOS) |
+| S10 | Pojav iOS 组件许可证清单（其自记 MetalANGLE=BSD-2.0 与上游实测不符；法务复核 §2.5 更正为 **BSD-3-Clause**，以 `kakashidinho/metalangle/LICENSE` 为准）：GL4ES=MIT、MetalANGLE=**BSD-3-Clause**、OpenJDK iOS port=GPLv2、LWJGL3=BSD-3 | [PojavLauncher_iOS 许可证清单](https://gitee.com/zhaodan_admin/PojavLauncher_iOS)、[MetalANGLE LICENSE](https://github.com/kakashidinho/metalangle/blob/master/LICENSE) |
 | S11 | iOS W^X / JIT 禁令 / 动态库限制 / App Store 2.5.2 | [iisidc 技术分析](https://www.iisidc.cn/archives/79268) |
 | S12 | Pojav iOS 分层架构（JVM 适配/图形桥接/输入抽象/资源下载）、JIT 原理 | [GitCode 技术分析](https://blog.gitcode.com/240fa968b9baf27d7a3807b1a728c35f.html)、[架构解析](https://blog.gitcode.com/ed803a76da4aefdffe03abab06cc3d78.html) |
 

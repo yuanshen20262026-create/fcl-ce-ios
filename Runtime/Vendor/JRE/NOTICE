@@ -1,8 +1,21 @@
 JRE 组件版权与修改点声明（占位）
 
 发行方 / 版权：待真机 spike 选定 OpenJDK 派生发行版后填写。
-许可证：待定（预期 GPL-2.0 + Classpath Exception，以实际发行版为准）。
+许可证：待定（预期 GPL-2.0-only WITH Classpath-exception-2.0 + OpenJDK Assembly Exception + THIRD_PARTY_README，
+        以实际发行版与律师复核结论为准；CPE 不覆盖 HotSpot libjvm）。
 本地补丁：无（当前未引入任何组件）。
 构建脚本：待定。
 
-本目录当前不含任何第三方代码或二进制。引入时必须在此逐条登记版权、许可证与修改点。
+本目录当前不含任何第三方代码或二进制。引入时必须在此逐条登记版权、许可证与修改点，
+不得预填未经核实的版权、版本或来源信息。
+
+## 法务复核结论（2026-12-25）摘要与引入时逐条登记要求
+
+依据 `docs/legal-openjdk-review.md`（非正式法律意见，商用/上架/对外发布前须专业开源律师书面意见）：
+
+1. 本轮未引入任何 JRE 二进制，**禁止把 JRE 二进制合入 IPA**；JRE 不进 IPA、用户按需独立下载，启动器与 JRE 保持独立程序/独立分发。
+2. 引入时须逐条登记：Oracle and/or its affiliates（GPL-2.0-only + CPE）、PojavLauncherTeam 及其补丁作者（如可考）、Corretto/Amazon（仅当基线确为 Corretto）、内嵌第三方库清单与各自版权（FreeType 选 FTL、libjpeg、LittleCMS、zlib、libffi、CUPS 等）。
+3. 显式标注「本发行版为修改版」及改动日期；逐条列出 iOS 补丁、覆盖文件与本项目改动。
+4. 登记 `LICENSE`（GPLv2+CPE 全文）、`ASSEMBLY_EXCEPTION`、`THIRD_PARTY_README`、CPE 与 Assembly Exception 附带位置。
+5. 登记 GPLv2 §3 合规交付物：同地点完整对应源码 URL，或 ≥3 年、面向任何第三方、成本价的书面源码要约全文；不得仅指向第三方仓库。
+6. 红线：必须剔除 `lib/fonts/Lucida*.ttf` 8 个专有字体（或取得 Bigelow & Holmes 书面授权）；清理残留 Android ELF `libawt_headless.so`；核实上游基线矛盾（`openjdk-multiarch-jdk8u@99f3f8b` vs `corretto/corretto-8`）。

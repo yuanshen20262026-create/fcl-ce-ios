@@ -24,6 +24,30 @@ enum JniChainStatus: Equatable {
     }
 }
 
+/// M4/M5 子系统代码链路状态（严格区分「代码链路已实现未真机验证」与「真机已验证」）。
+/// 本轮 displayChainStatus / minecraftChainStatus 恒为 `.codeReadyUnverified`，
+/// 只有真机 V7–V11 通过后才允许由真机证据驱动为 `.verifiedOnDevice`。
+enum SubsystemChainStatus: Equatable {
+    case notImplemented
+    case codeReadyUnverified
+    case failedOnDevice(String)
+    case verifiedOnDevice
+
+    /// 面向 UI 与日志的诚实展示文案。
+    var displayText: String {
+        switch self {
+        case .notImplemented:
+            return "未实现"
+        case .codeReadyUnverified:
+            return "代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证"
+        case .failedOnDevice(let reason):
+            return "真机链路失败：\(reason)"
+        case .verifiedOnDevice:
+            return "真机已验证"
+        }
+    }
+}
+
 /// 运行时能力快照（原创）：用能力位描述当前底层能力的探测结论。
 /// 供降级判定使用（L-01 / L-12 / D2）。所有位默认关闭，即"仅启动器模式"。
 /// 这是值语义快照，任何时刻都反映一次探测的结论，不做跨线程共享。
@@ -33,6 +57,8 @@ enum JniChainStatus: Equatable {
 /// - `input` 表示"事件分发管线已就位"，绝不代表已注入游戏；
 /// - `jvmIntegrated` 仅在真机真实执行过一次 Java 字节码且无异常返回后才置 true（本轮无真机，恒 false）；
 /// - `jniChainStatus` 表达 JNI ABI 代码链路状态，不等同于游戏可玩；
+/// - `displayChainStatus` / `minecraftChainStatus` 表达 M4/M5 代码链路状态（本轮恒 `.codeReadyUnverified`），
+///   严格区分「代码链路已实现未真机验证」与「真机已验证」；
 /// - `isGameRuntimeReady()` 追加 `gameplaySubsystemsReady` 门控（恒 false），兜住「禁止静默成功」。
 struct RuntimeCapability {
     /// JIT 是否可用（TrollStore 自动 / 外接电脑 JIT，来自真实 sysctl + mmap/mprotect 探测）。
@@ -53,6 +79,10 @@ struct RuntimeCapability {
     var gameplaySubsystemsReady: Bool = false
     /// JNI / JVM 链路验证状态（M3 新增）。
     var jniChainStatus: JniChainStatus = .notImplemented
+    /// M4 显示桥 / 图形转译链 / 几何自检代码链路状态（本轮恒 `.codeReadyUnverified`）。
+    var displayChainStatus: SubsystemChainStatus = .codeReadyUnverified
+    /// M5 `.minecraft` 加载代码链路状态（本轮恒 `.codeReadyUnverified`）。
+    var minecraftChainStatus: SubsystemChainStatus = .codeReadyUnverified
 
     /// JIT 探测结论摘要（证据）。
     var jitDetail: String? = nil
@@ -62,6 +92,10 @@ struct RuntimeCapability {
     var inputDetail: String? = nil
     /// JNI 链路探测 / 自检结论摘要（证据）。
     var jniDetail: String? = nil
+    /// M4 显示桥 / 转译链探测结论摘要（证据）。
+    var displayDetail: String? = nil
+    /// M5 `.minecraft` 代码链路探测结论摘要（证据）。
+    var minecraftDetail: String? = nil
     /// 本次探测时间。
     var probedAt: Date? = nil
 
@@ -91,6 +125,8 @@ struct RuntimeCapability {
             "中继=\(relay)",
             "JVM已集成=\(jvmIntegrated)",
             "JNI链路=\(jniChainStatus.displayText)",
+            "M4显示链路=\(displayChainStatus.displayText)",
+            "M5加载链路=\(minecraftChainStatus.displayText)",
             "可玩子系统=\(gameplaySubsystemsReady)"
         ]
         if let jitDetail = jitDetail, !jitDetail.isEmpty {
@@ -104,6 +140,12 @@ struct RuntimeCapability {
         }
         if let jniDetail = jniDetail, !jniDetail.isEmpty {
             parts.append("JNI证据：\(jniDetail)")
+        }
+        if let displayDetail = displayDetail, !displayDetail.isEmpty {
+            parts.append("M4证据：\(displayDetail)")
+        }
+        if let minecraftDetail = minecraftDetail, !minecraftDetail.isEmpty {
+            parts.append("M5证据：\(minecraftDetail)")
         }
         return parts.joined(separator: "；")
     }

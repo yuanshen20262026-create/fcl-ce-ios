@@ -1,5 +1,27 @@
 import Foundation
 
+/// M5 命令行预览结果（纯函数产物，不启动任何进程）。
+/// 认证占位符一律 `<REDACTED_AT_LAUNCH>`，绝不写令牌明文；`requiresDeviceVerification` 恒 true。
+struct LaunchPreview: Equatable {
+    var jvmArguments: [String] = []
+    var gameArguments: [String] = []
+    var mainClass: String? = nil
+    var classpath: ClasspathResolution? = nil
+    var warnings: [String] = []
+    var requiresDeviceVerification: Bool = true
+
+    /// 人类可读摘要（明确样例预览、非真实 .minecraft、未启动游戏）。
+    func summary() -> String {
+        let jvmCount = jvmArguments.count
+        let gameCount = gameArguments.count
+        let jarCount = classpath?.jars.count ?? 0
+        let nativeCount = classpath?.natives.count ?? 0
+        return "jvmArgs=\(jvmCount) gameArgs=\(gameCount) mainClass=\(mainClass ?? "缺失") " +
+            "jars=\(jarCount) natives=\(nativeCount) warnings=\(warnings.count) " +
+            "requiresDeviceVerification=\(requiresDeviceVerification)（样例预览，非真实 .minecraft，未启动游戏）"
+    }
+}
+
 /// 启动服务：拼装命令行并调用运行时桥接。
 /// 当前壳层不集成 JVM/Metal/JIT，launch 返回降级提示。
 final class LaunchService {
@@ -91,6 +113,102 @@ final class LaunchService {
         return parts
     }
 
+    /// M5 纯函数命令行预览：在 `assembleJvmArguments` 后追加 `-cp`、主类与展开后的游戏参数。
+    /// - 不读真实 `.minecraft`、不下载、不启动进程；路径全部来自注入的 `layout`。
+    /// - `${auth_*}` 认证占位符一律以 `<REDACTED_AT_LAUNCH>` 占位并记 warning，绝不写 `accessToken` 明文。
+    /// - 相同输入必得相同输出，排序确定性，可脱离 UI 单测。
+    func previewGameCommand(
+        manifest: MinecraftVersionManifest,
+        layout: MinecraftDirectoryLayout,
+        platform: PlatformContext,
+        profile: LauncherProfile,
+        options: LaunchOptions,
+        accessToken: String
+    ) -> LaunchPreview {
+        let resolution = ClasspathBuilder.resolve(manifest: manifest, layout: layout, platform: platform)
+        var warnings = resolution.warnings
+        let nativesDirectory = layout.minecraftRoot.appendingPathComponent("natives", isDirectory: true)
+
+        var jvmArguments = Self.assembleJvmArguments(
+            profile: profile,
+            options: options,
+            accessToken: accessToken,
+            userHome: layout.minecraftRoot,
+            gameDirectory: layout.minecraftRoot,
+            nativesDirectory: nativesDirectory
+        )
+        jvmArguments.append("-cp")
+        jvmArguments.append(resolution.classpathString(separator: ":"))
+
+        let mainClass: String?
+        if let declared = manifest.mainClass, !declared.isEmpty {
+            mainClass = declared
+            jvmArguments.append(declared)
+        } else {
+            mainClass = nil
+            warnings.append("版本 JSON 缺少 mainClass，未追加主类入口（需真机确认）")
+        }
+
+        let rawGameEntries: [ArgumentEntry]
+        if let arguments = manifest.arguments, !arguments.game.isEmpty {
+            rawGameEntries = arguments.game
+        } else if let minecraftArguments = manifest.minecraftArguments, !minecraftArguments.isEmpty {
+            rawGameEntries = minecraftArguments
+                .split(whereSeparator: { $0.isWhitespace })
+                .map { ArgumentEntry.single(String($0)) }
+        } else {
+            rawGameEntries = []
+            warnings.append("版本 JSON 缺少 arguments.game 与 minecraftArguments")
+        }
+
+        let assetIndexName = manifest.assetIndex?.id ?? manifest.assets ?? "unknown"
+        var gameArguments: [String] = []
+        var authRedactionCount = 0
+        for entry in rawGameEntries {
+            switch entry {
+            case .single(let text):
+                gameArguments.append(Self.expandPlaceholders(
+                    text,
+                    manifest: manifest,
+                    layout: layout,
+                    resolution: resolution,
+                    nativesDirectory: nativesDirectory,
+                    assetIndexName: assetIndexName,
+                    warnings: &warnings,
+                    authRedactionCount: &authRedactionCount
+                ))
+            case .conditional(let rules, let values):
+                if ClasspathBuilder.isRuleAllowed(rules, platform: platform, warnings: &warnings) {
+                    for value in values {
+                        gameArguments.append(Self.expandPlaceholders(
+                            value,
+                            manifest: manifest,
+                            layout: layout,
+                            resolution: resolution,
+                            nativesDirectory: nativesDirectory,
+                            assetIndexName: assetIndexName,
+                            warnings: &warnings,
+                            authRedactionCount: &authRedactionCount
+                        ))
+                    }
+                }
+            }
+        }
+        if authRedactionCount > 0 {
+            warnings.append("\(authRedactionCount) 处认证占位符已替换为 <REDACTED_AT_LAUNCH>，绝不写令牌明文")
+        }
+        warnings.append("代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏")
+
+        return LaunchPreview(
+            jvmArguments: jvmArguments,
+            gameArguments: gameArguments,
+            mainClass: mainClass,
+            classpath: resolution,
+            warnings: warnings,
+            requiresDeviceVerification: true
+        )
+    }
+
     /// 生成 options.txt（V-01）：按公开键名写入分辨率/全屏/渲染相关设置。
     func generateOptionsContent(_ options: LaunchOptions) -> String {
         var lines: [String] = []
@@ -107,6 +225,65 @@ final class LaunchService {
     /// 当前占位实现恒为 .launcherOnly，真机 spike 后由运行时上报真实能力位。
     func isLauncherOnly() -> Bool {
         return RuntimeBridge().capability().isLauncherOnly()
+    }
+
+    // MARK: - M5 游戏参数占位符展开（纯函数）
+
+    /// 展开单个游戏参数中的 `${...}` 占位符；认证类占位符一律替换为 `<REDACTED_AT_LAUNCH>`。
+    private static func expandPlaceholders(
+        _ text: String,
+        manifest: MinecraftVersionManifest,
+        layout: MinecraftDirectoryLayout,
+        resolution: ClasspathResolution,
+        nativesDirectory: URL,
+        assetIndexName: String,
+        warnings: inout [String],
+        authRedactionCount: inout Int
+    ) -> String {
+        // 使用有序数组而非字典/集合迭代，保证相同输入必得相同输出（严格确定性）。
+        let nonAuthReplacements: [(String, String)] = [
+            ("${game_directory}", layout.minecraftRoot.path),
+            ("${assets_root}", layout.assetsDirectory.path),
+            ("${assets_index_name}", assetIndexName),
+            ("${version_name}", manifest.id),
+            ("${version_type}", manifest.type ?? "release"),
+            ("${auth_player_name}", "FCLCEPlayer"),
+            ("${auth_uuid}", "00000000-0000-0000-0000-000000000000"),
+            ("${user_type}", "legacy"),
+            ("${resolution_width}", "1280"),
+            ("${resolution_height}", "720"),
+            ("${library_directory}", layout.librariesDirectory.path),
+            ("${classpath}", resolution.classpathString(separator: ":")),
+            ("${classpath_separator}", ":"),
+            ("${natives_directory}", nativesDirectory.path),
+            ("${launcher_name}", "FCL-CE"),
+            ("${launcher_version}", "community-unofficial")
+        ]
+        let authPlaceholders: [String] = [
+            "${auth_access_token}", "${auth_session}", "${auth_xuid}", "${clientid}"
+        ]
+
+        var result = text
+        for (key, value) in nonAuthReplacements {
+            result = result.replacingOccurrences(of: key, with: value)
+        }
+        for key in authPlaceholders {
+            if result.contains(key) {
+                result = result.replacingOccurrences(of: key, with: "<REDACTED_AT_LAUNCH>")
+                authRedactionCount += 1
+            }
+        }
+        // 未知占位符保守置空并告警，避免把不明凭据/字段透传到命令行。
+        if let regex = try? NSRegularExpression(pattern: #"\$\{[a-zA-Z0-9_]+\}"#, options: []) {
+            let matches = regex.matches(in: result, options: [], range: NSRange(result.startIndex..., in: result))
+            for match in matches.reversed() {
+                guard let range = Range(match.range, in: result) else { continue }
+                let token = String(result[range])
+                warnings.append("未知游戏参数占位符已置空：\(token)")
+                result = result.replacingOccurrences(of: token, with: "")
+            }
+        }
+        return result
     }
 
     /// 当前仅预览命令行，不执行任何游戏进程。

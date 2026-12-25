@@ -1,2 +1,7 @@
 PENDING — 真机 spike 选定 JRE 发行版后填写精确版本与 commit hash。
 当前未集成任何二进制，此文件仅为合规骨架。
+
+法务复核说明（2026-12-25）：本轮未引入任何二进制；来源基线尚未核实
+（`openjdk-multiarch-jdk8u@99f3f8b` vs `corretto/corretto-8`），
+不得预填 `jre8-99f3f8b` 或任何未经构建日志确认的版本/commit/SHA-256。
+JRE 不进 IPA，用户按需独立下载；引入前须完成 docs/legal-openjdk-review.md 第三节 Gate 1–3。

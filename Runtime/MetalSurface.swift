@@ -2,6 +2,14 @@ import UIKit
 import QuartzCore
 import Metal
 
+/// Metal 表面渲染模式（M4 新增可选模式）。
+/// - `.colorFrame`：M2 基线全屏三角形纯色帧。
+/// - `.cubeSelfCheck`：M4 最小立方体几何自检（非游戏画面 / 非 MC 方块）。
+enum MetalRenderMode: String, Equatable, Hashable {
+    case colorFrame
+    case cubeSelfCheck
+}
+
 /// Metal 表面运行状态。
 enum MetalSurfaceState: String {
     case idle
@@ -129,6 +137,22 @@ final class MetalSurface: UIView {
 
     /// 渲染后端名称（仅用于日志/遥测标识，不初始化 GL4ES/MoltenVK）。
     private(set) var rendererName: String = ""
+    /// 渲染模式（默认保持 M2 纯色帧；切到 `.cubeSelfCheck` 时重建管线）。
+    var renderMode: MetalRenderMode = .colorFrame {
+        didSet {
+            guard oldValue != renderMode else { return }
+            cubeRenderer = nil
+            if displayLink != nil {
+                if !buildPipeline() {
+                    displayLink?.invalidate()
+                    displayLink = nil
+                    publishSnapshot()
+                }
+            }
+            updateAccessibilityLabel()
+            publishSnapshot()
+        }
+    }
     /// 遥测接收者（弱持有，避免循环引用）。
     weak var telemetry: MetalSurfaceTelemetry?
 
@@ -136,6 +160,7 @@ final class MetalSurface: UIView {
     private(set) var commandQueue: MTLCommandQueue?
     private(set) var pipelineState: MTLRenderPipelineState?
     private(set) var displayLink: CADisplayLink?
+    private var cubeRenderer: CubeRenderer? = nil
 
     private var state: MetalSurfaceState = .idle
     private var frameCount: UInt64 = 0
@@ -194,7 +219,7 @@ final class MetalSurface: UIView {
     /// 绑定渲染后端名称（仅记录并回传遥测，不创建第三方渲染后端）。
     func attachRenderer(named name: String) {
         rendererName = name
-        accessibilityLabel = "渲染表面（M2 纯色帧）：\(name)"
+        updateAccessibilityLabel()
         publishSnapshot()
     }
 
@@ -253,7 +278,7 @@ final class MetalSurface: UIView {
     private func commonInit() {
         backgroundColor = UIColor(red: 0.12, green: 0.35, blue: 0.68, alpha: 1.0)
         isUserInteractionEnabled = false
-        accessibilityLabel = "渲染表面（M2 纯色帧）"
+        updateAccessibilityLabel()
         metalLayer.contentsScale = UIScreen.main.scale
         metalLayer.isOpaque = true
         metalLayer.framebufferOnly = true
@@ -317,7 +342,7 @@ final class MetalSurface: UIView {
         return true
     }
 
-    /// 编译内联 shader 并创建渲染管线状态。
+    /// 按 `renderMode` 编译内联 shader 并创建渲染管线状态（M4 几何自检委托 CubeRenderer）。
     private func buildPipeline() -> Bool {
         guard let device = device else {
             state = .deviceUnavailable
@@ -325,12 +350,21 @@ final class MetalSurface: UIView {
             return false
         }
         do {
-            pipelineState = try Self.compilePipeline(device: device)
+            switch renderMode {
+            case .colorFrame:
+                cubeRenderer = nil
+                pipelineState = try Self.compilePipeline(device: device)
+            case .cubeSelfCheck:
+                pipelineState = nil
+                let renderer = try CubeRenderer(device: device)
+                cubeRenderer = renderer
+                renderer.rebuildDepthTexture(metalLayer.drawableSize)
+            }
             return true
         } catch {
             state = .pipelineFailed
             errorMessage = "渲染管线创建失败：\(error)"
-            Logging.error("Metal 渲染管线创建失败：\(errorMessage ?? "")")
+            Logging.error("Metal 渲染管线创建失败（\(renderMode.rawValue)）：\(errorMessage ?? "")")
             return false
         }
     }
@@ -360,16 +394,16 @@ final class MetalSurface: UIView {
             return
         }
         metalLayer.drawableSize = CGSize(width: width, height: height)
+        cubeRenderer?.rebuildDepthTexture(metalLayer.drawableSize)
     }
 
     // MARK: - 每帧渲染
 
-    /// CADisplayLink 回调（主线程）：清屏为固定色并绘制全屏三角形后 commit。
+    /// CADisplayLink 回调（主线程）：按 `renderMode` 提交纯色帧或 M4 几何自检帧。
     @objc private func renderFrame(_ link: CADisplayLink) {
         _ = link
         guard state == .rendering,
               let commandQueue = commandQueue,
-              let pipelineState = pipelineState,
               let drawable = metalLayer.nextDrawable() else {
             return
         }
@@ -380,13 +414,49 @@ final class MetalSurface: UIView {
         passDescriptor.colorAttachments[0].storeAction = .store
         passDescriptor.colorAttachments[0].clearColor = Self.clearColor
 
+        // depthAttachment 必须在 makeRenderCommandEncoder 之前配置，否则编码器不会读取深度附件。
+        var activeCubeRenderer: CubeRenderer? = nil
+        switch renderMode {
+        case .colorFrame:
+            break
+        case .cubeSelfCheck:
+            guard let cubeRenderer = cubeRenderer,
+                  let depthAttachment = passDescriptor.depthAttachment,
+                  let depthTexture = cubeRenderer.currentDepthTexture(for: metalLayer.drawableSize) else {
+                handlePipelineFailure("M4 几何自检管线或深度纹理不可用，保守降级")
+                return
+            }
+            depthAttachment.texture = depthTexture
+            depthAttachment.loadAction = .clear
+            depthAttachment.storeAction = .dontStore
+            depthAttachment.clearDepth = 1.0
+            activeCubeRenderer = cubeRenderer
+        }
+
         guard let commandBuffer = commandQueue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
             Logging.error("Metal 命令缓冲或编码器创建失败，本帧跳过")
             return
         }
-        encoder.setRenderPipelineState(pipelineState)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+        switch renderMode {
+        case .colorFrame:
+            guard let pipelineState = pipelineState else {
+                encoder.endEncoding()
+                handlePipelineFailure("M2 纯色帧管线缺失，保守降级")
+                return
+            }
+            encoder.setRenderPipelineState(pipelineState)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        case .cubeSelfCheck:
+            guard let cubeRenderer = activeCubeRenderer,
+                  cubeRenderer.encode(encoder: encoder, drawableSize: metalLayer.drawableSize) else {
+                encoder.endEncoding()
+                handlePipelineFailure("M4 几何自检编码失败，保守降级")
+                return
+            }
+        }
+
         encoder.endEncoding()
         commandBuffer.present(drawable)
         commandBuffer.commit()
@@ -394,15 +464,37 @@ final class MetalSurface: UIView {
         frameCount += 1
         lastFrameAt = Date()
 
-        // 首帧必记日志，之后按 30 帧节流，避免刷盘。
+        // 首帧必记日志，之后按 30 帧节流，避免刷盘；几何自检模式显式标注非游戏画面。
         if frameCount == 1 || frameCount % Self.telemetryThrottleFrames == 0 {
-            Logging.structured("Metal 帧提交成功", fields: [
+            let message = renderMode == .cubeSelfCheck
+                ? "M4 几何自检帧提交（非游戏画面 / 非 MC 方块）"
+                : "Metal 帧提交成功"
+            Logging.structured(message, fields: [
                 "frame": "\(frameCount)",
+                "mode": renderMode.rawValue,
                 "device": device?.name ?? "无",
                 "renderer": rendererName.isEmpty ? "未绑定" : rendererName
             ])
             publishSnapshot()
         }
+    }
+
+    /// 管线或深度资源失败一律保守降级为 `.pipelineFailed` + error 日志，绝不静默成功。
+    private func handlePipelineFailure(_ reason: String) {
+        state = .pipelineFailed
+        errorMessage = reason
+        displayLink?.invalidate()
+        displayLink = nil
+        Logging.error("Metal 渲染保守降级：\(reason)")
+        publishSnapshot()
+    }
+
+    /// 按当前渲染模式更新无障碍标签（如实标注 M4 几何自检，非游戏画面）。
+    private func updateAccessibilityLabel() {
+        let base = renderMode == .cubeSelfCheck
+            ? "M4 几何自检表面（非游戏画面 / 非 MC 方块）"
+            : "渲染表面（M2 纯色帧）"
+        accessibilityLabel = rendererName.isEmpty ? base : "\(base)：\(rendererName)"
     }
 
     // MARK: - 生命周期与内存警告

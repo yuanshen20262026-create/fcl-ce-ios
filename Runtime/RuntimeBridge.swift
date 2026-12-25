@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// 运行时状态机；M3 仍停留在 notIntegrated，JVM 集成与真机字节码执行属后续真机验证。
 enum RuntimeStatus: String {
@@ -30,7 +31,7 @@ enum RuntimeUnavailability: String {
         case .inputBridgePending:
             return "输入桥接尚未接入"
         case .jvmNotIntegrated:
-            return "JNI 链路已实现，须真机侧载 + 部署 JRE 后验证；M4/M5 渲染方块与 .minecraft 未集成，不启动游戏"
+            return "JNI 链路已实现，须真机侧载 + 部署 JRE 后验证；M4/M5 代码链路已实现但未真机验证，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏"
         }
     }
 }
@@ -129,6 +130,49 @@ final class RuntimeBridge: RuntimeBridging {
         }
     }
 
+    // MARK: - M4 / M5 代码链路静态探测
+
+    /// M4 显示桥静态契约探测：只声明契约与所需 native 符号名，不 dlopen / dlsym / 注入。
+    /// 返回的 `state` 恒为 `.contractDeclared`，`integrationStatus` 恒为 `.notIntegrated`。
+    func probeM4Chain() -> DisplayBridgeProposal {
+        let contract = DisplayBindingContract(
+            surfaceHandle: DisplaySurfaceHandle(token: 0, layerClassName: "CAMetalLayer", isCAMetalLayer: true),
+            drawableSize: CGSize(width: 0, height: 0),
+            contentsScale: 1.0,
+            pixelFormat: "bgra8Unorm",
+            sizeSyncRequired: true,
+            foregroundBackgroundLifecycleRequired: true,
+            requiredNativeSymbolNames: [
+                "fcl_display_attach_surface",
+                "fcl_display_sync_size",
+                "fcl_display_on_foreground",
+                "fcl_display_on_background",
+                "fcl_display_present"
+            ],
+            integrationStatus: .notIntegrated
+        )
+        let inputContract = DisplayInputForwardingContract(
+            requiredNativeInputSymbols: [
+                "fcl_input_inject_key",
+                "fcl_input_inject_pointer",
+                "fcl_input_inject_gamepad",
+                "fcl_input_inject_gyroscope"
+            ],
+            injectionEnabled: false,
+            injectionStatus: "仅契约映射，未注入游戏"
+        )
+        return DisplayBridgeProposal(
+            state: .contractDeclared,
+            contract: contract,
+            inputContract: inputContract
+        )
+    }
+
+    /// M5 `.minecraft` 沙盒目录布局探测：纯路径规划，不读真实 `.minecraft`。
+    func probeM5Chain() -> MinecraftDirectoryLayout {
+        return MinecraftDirectoryLayout.defaultLayout
+    }
+
     // MARK: - 私有实现
 
     /// 最小自检 JVM 参数：复用 LaunchService 的纯函数拼装，令牌传空串。
@@ -186,6 +230,9 @@ final class RuntimeBridge: RuntimeBridging {
         let inputSnapshot = InputBridge.shared.snapshot()
         let (jniStatus, jniDetail) = jniEvidence()
         let verified = (jniStatus == .verifiedOnDevice)
+        let m4Proposal = probeM4Chain()
+        let m5Layout = probeM5Chain()
+        let m4Chain = RendererPolicy.shared.chain(for: .auto)
         return RuntimeCapability(
             jit: jitReport.capability.isUsable,
             graphics: graphicsProbe.pipelineAvailable,
@@ -194,10 +241,14 @@ final class RuntimeBridge: RuntimeBridging {
             jvmIntegrated: verified,
             gameplaySubsystemsReady: false,
             jniChainStatus: jniStatus,
+            displayChainStatus: .codeReadyUnverified,
+            minecraftChainStatus: .codeReadyUnverified,
             jitDetail: jitReport.conclusion,
             graphicsDetail: graphicsProbe.summary(),
             inputDetail: "\(inputSnapshot.summary())（仅事件分发管线，未注入游戏）",
             jniDetail: jniDetail,
+            displayDetail: "\(m4Proposal.summary())；转译链=\(m4Chain.summary())；M4 几何自检，非游戏画面 / 非 MC 方块",
+            minecraftDetail: "\(m5Layout.layoutLines().first ?? ".minecraft")；代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；样例数据，非真实 .minecraft",
             probedAt: Date()
         )
     }

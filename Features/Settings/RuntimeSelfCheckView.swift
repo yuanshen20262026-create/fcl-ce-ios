@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// 运行时自检视图（M2 + M3 本体）：
-/// 直观展示「真实 Metal 纯色帧 + 真实 JIT 探测结论 + JRE 资产清单与部署路径 + JNI/JVM 链路 + 能力快照 + 输入事件分发」，
-/// 顶部明确「JNI 代码链路已实现但须真机验证、本版仍不能进游戏、start() 仍失败」。
+/// 运行时自检视图（M2 + M3 本体 + M4/M5 代码链路）：
+/// 直观展示「真实 Metal 成帧 / M4 最小立方体几何自检 / 真实 JIT 探测 / JRE 资产清单与部署路径 /
+/// JNI-JVM 链路 / M4 显示桥与结构化转译链 / M5 .minecraft 代码链路 / 能力快照 / 输入事件分发」。
+/// 顶部明确「M4/M5 代码链路已实现但须真机验证、本版仍不能进游戏、start() 仍失败」。
 /// 复用 `GameSurfaceHostingView` / `MetalSurfaceTelemetry`，不另造渲染通道。
 struct RuntimeSelfCheckView: View {
     @StateObject private var telemetry = MetalSurfaceTelemetry()
@@ -17,14 +18,28 @@ struct RuntimeSelfCheckView: View {
         error: .deviceVerificationRequired("尚未执行链路探测")
     )
 
+    // M4 状态
+    @State private var renderMode: MetalRenderMode = .colorFrame
+    @State private var m4Proposal: DisplayBridgeProposal = RuntimeBridge.shared.probeM4Chain()
+    @State private var inputForwardingContract: DisplayInputForwardingContract = InputBridge.shared.forwardingContract()
+    @State private var forwardTestResult: String = "尚未发送契约映射测试"
+
+    // M5 状态
+    @State private var m5LayoutLines: [String] = MinecraftDirectoryLayout.defaultLayout.layoutLines()
+    @State private var m5ChainSummary: String = "尚未运行 M5 样例链路"
+    @State private var m5PreviewSummary: String = "尚未生成命令行预览"
+    @State private var m5SampleGameArgs: [String] = []
+    @State private var m5Warnings: [String] = []
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 honestyBanner
-                metalCard
+                m4RenderChainCard
                 jitCard
                 jreAssetCard
                 jniChainCard
+                m5MinecraftCard
                 capabilityCard
                 inputCard
                 startCard
@@ -42,10 +57,10 @@ struct RuntimeSelfCheckView: View {
 
     private var honestyBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("JNI 代码链路已实现，但真机未验证、仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
+            Label("M4/M5 代码链路已实现，但真机未验证、仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("M3 本体已用原创 JNI 1.8 ABI 声明实现 dlopen/dlsym → JNI_CreateJavaVM → GetVersion 门控 → 最小 JDK 引导类字节码自检的代码链路，但本版未随包附带 JRE、未做真机验证。须真机侧载 + 部署 JRE 后验证；start() 仍失败、status() 恒为 .notIntegrated、isGameRuntimeReady() 恒 false，不宣称游戏可玩。")
+            Text("M4 提供显示桥契约、结构化图形转译链与最小立方体几何自检（非 MC 方块 / 非游戏画面）；M5 提供版本 JSON 解析、Classpath 展开、Asset 闭包与命令行预览（样例数据，非真实 .minecraft）。全程零第三方二进制、不 dlopen 真实图形库、未注入游戏。须真机侧载 + 部署合规 JRE/图形库后验证；start() 仍失败、status() 恒为 .notIntegrated、isGameRuntimeReady() 恒 false，不宣称游戏可玩。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -54,21 +69,78 @@ struct RuntimeSelfCheckView: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var metalCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Metal 成帧（真实纯色帧）", systemImage: "rectangle.on.rectangle")
+    private var m4RenderChainCard: some View {
+        let chain = RendererPolicy.shared.chain(for: .auto)
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("M4 渲染链路（显示桥 / 转译链 / 几何自检）", systemImage: "cube.transparent")
                 .font(.headline)
-            GameSurfaceHostingView(rendererName: "M2-ColorFrame", telemetry: telemetry)
-                .frame(height: 180)
-                .cornerRadius(10)
+            Picker("渲染模式", selection: $renderMode) {
+                Text("M2 纯色帧").tag(MetalRenderMode.colorFrame)
+                Text("M4 几何自检立方体").tag(MetalRenderMode.cubeSelfCheck)
+            }
+            .pickerStyle(.segmented)
+            GameSurfaceHostingView(
+                rendererName: renderMode == .cubeSelfCheck ? "M4-CubeSelfCheck" : "M2-ColorFrame",
+                renderMode: renderMode,
+                telemetry: telemetry
+            )
+            .frame(height: 180)
+            .cornerRadius(10)
+            Text(renderMode == .cubeSelfCheck
+                 ? "M4 几何自检，非游戏画面 / 非 MC 方块（纯 Metal 深度测试立方体，与真机 GL4ES→MetalANGLE 链路不同）"
+                 : "M2 纯色帧：清屏固定色 RGB(0.12, 0.35, 0.68)，仅验证成帧管线，非游戏画面。")
+                .font(.caption)
+                .foregroundStyle(.orange)
             Text(telemetry.snapshot.summary())
                 .font(.footnote)
             Text("最近帧时间：\(formattedDate(telemetry.snapshot.lastFrameAt))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("清屏固定色 RGB(0.12, 0.35, 0.68)，仅验证成帧管线，非游戏画面。")
+
+            Divider()
+            Text("显示桥契约：\(m4Proposal.state.displayText)")
+                .font(.subheadline.bold())
+            Text(m4Proposal.contract.summary())
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("所需 native 符号（仅契约名，不解析地址、不 dlopen）：\(m4Proposal.contract.requiredNativeSymbolNames.joined(separator: ", "))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(m4Proposal.contract.honestNote())
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+            Divider()
+            Text("结构化图形转译链：\(chain.summary())")
+                .font(.subheadline.bold())
+            ForEach(chain.nodes, id: \.order) { node in
+                Text(node.note())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(chain.vendorRequirements, id: \.name) { vendor in
+                Text("Vendor：\(vendor.summary())")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text(chain.honestNote())
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+            Divider()
+            Button("发送测试输入事件（仅契约映射）") {
+                runInputForwardingTest()
+            }
+            .buttonStyle(.bordered)
+            Text(forwardTestResult)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("输入转发：\(inputForwardingContract.injectionStatus) · native 符号：\(inputForwardingContract.requiredNativeInputSymbols.joined(separator: ", "))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏。")
+                .font(.footnote)
+                .foregroundStyle(.orange)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
@@ -125,7 +197,7 @@ struct RuntimeSelfCheckView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             }
-            Text("资产未随包；需真机侧载环境下载校验后由 JvmLauncher 经 dlopen 加载；显示桥 / 方块渲染 / 输入注入属 M4–M5，尚未集成。")
+            Text("资产未随包；需真机侧载环境下载校验后由 JvmLauncher 经 dlopen 加载；显示桥 / 方块渲染 / 输入注入属 M4–M5 代码链路，未真机验证。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
             Text("Half-JIT 资产的官方 SHA-256 未探明，清单留空，禁止臆造或静默通过校验。本页仅展示清单与路径规划，不提供「一键下载并运行」入口。")
@@ -203,6 +275,48 @@ struct RuntimeSelfCheckView: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private var m5MinecraftCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("M5 .minecraft 加载（纯函数代码链路）", systemImage: "folder.badge.gearshape")
+                .font(.headline)
+            ForEach(m5LayoutLines, id: \.self) { line in
+                Text(line).font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            Button("运行 M5 样例链路自检（内置最小样例 JSON）") {
+                runM5SampleChain()
+            }
+            .buttonStyle(.bordered)
+            Text(m5ChainSummary)
+                .font(.footnote)
+            Text(m5PreviewSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !m5SampleGameArgs.isEmpty {
+                Text("预览 gameArguments（节选）：\(Array(m5SampleGameArgs.prefix(6)).joined(separator: " "))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !m5Warnings.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("告警：").font(.caption.bold())
+                    ForEach(m5Warnings, id: \.self) { warning in
+                        Text("· \(warning)").font(.caption).foregroundStyle(.orange)
+                    }
+                }
+            }
+            Text("样例数据，非真实 .minecraft，未启动游戏；iOS natives 按 osx Beta 近似匹配，须 V9 真机校验。")
+                .font(.caption)
+                .foregroundStyle(.orange)
+            Text("代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏。")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
     private var capabilityCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("能力快照", systemImage: "checklist")
@@ -212,6 +326,9 @@ struct RuntimeSelfCheckView: View {
             Text("isGameRuntimeReady=\(capability.isGameRuntimeReady()) · isLauncherOnly=\(capability.isLauncherOnly())")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("M4 显示链路：\(capability.displayChainStatus.displayText) · M5 加载链路：\(capability.minecraftChainStatus.displayText)")
+                .font(.caption)
+                .foregroundStyle(.orange)
             if let jitDetail = capability.jitDetail {
                 Text("JIT 证据：\(jitDetail)").font(.caption).foregroundStyle(.secondary)
             }
@@ -223,6 +340,12 @@ struct RuntimeSelfCheckView: View {
             }
             if let jniDetail = capability.jniDetail {
                 Text("JNI 证据：\(jniDetail)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let displayDetail = capability.displayDetail {
+                Text("M4 证据：\(displayDetail)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let minecraftDetail = capability.minecraftDetail {
+                Text("M5 证据：\(minecraftDetail)").font(.caption).foregroundStyle(.secondary)
             }
             if let probedAt = capability.probedAt {
                 Text("探测时间：\(formattedDate(probedAt))").font(.caption).foregroundStyle(.secondary)
@@ -280,6 +403,52 @@ struct RuntimeSelfCheckView: View {
         .buttonStyle(.borderedProminent)
     }
 
+    // MARK: - 内置最小样例数据（非真实 .minecraft）
+
+    private static let sampleVersionJSON = """
+    {
+      "id": "fcl-sample-1.0",
+      "type": "release",
+      "mainClass": "net.minecraft.client.main.Main",
+      "assetIndex": { "id": "fcl-sample-assets", "sha1": "0000000000000000000000000000000000000000" },
+      "libraries": [
+        {
+          "name": "com.example:sample-lib:1.0",
+          "downloads": { "artifact": { "path": "com/example/sample-lib/1.0/sample-lib-1.0.jar" } }
+        },
+        {
+          "name": "org.sample:native-lib:1.0",
+          "rules": [{"action": "allow", "os": {"name": "osx", "arch": "aarch64"}}],
+          "natives": {"osx": "natives-osx"},
+          "downloads": { "classifiers": { "natives-osx": { "path": "org/sample/native-lib/1.0/native-lib-1.0-natives-osx.jar" } } }
+        },
+        {
+          "name": "net.example:windows-only:1.0",
+          "rules": [{"action": "allow", "os": {"name": "windows"}}]
+        }
+      ],
+      "arguments": {
+        "game": [
+          "--username", "${auth_player_name}",
+          "--version", "${version_name}",
+          "--accessToken", "${auth_access_token}",
+          "--gameDir", "${game_directory}",
+          "--assetsDir", "${assets_root}",
+          "--assetIndex", "${assets_index_name}"
+        ]
+      }
+    }
+    """.data(using: .utf8) ?? Data()
+
+    private static let sampleAssetIndexJSON = """
+    {
+      "objects": {
+        "minecraft/sounds/step.stone.ogg": { "hash": "ab1234567890abcdef1234567890abcdef1234567", "size": 128 }
+      },
+      "virtual": false
+    }
+    """.data(using: .utf8) ?? Data()
+
     // MARK: - 动作
 
     private var defaultLibjvmPath: String {
@@ -287,12 +456,15 @@ struct RuntimeSelfCheckView: View {
             .keyDylibURLs.first?.path ?? "未知"
     }
 
-    /// 统一重新探测：能力快照、JIT 明细、输入管线统计与 JNI 静态链路。
+    /// 统一重新探测：能力快照、JIT 明细、输入管线统计、JNI 静态链路、M4/M5 代码链路。
     private func reloadAll() {
         runJniChainProbe()
+        m4Proposal = RuntimeBridge.shared.probeM4Chain()
+        inputForwardingContract = InputBridge.shared.forwardingContract()
         capability = RuntimeBridge.shared.capability()
         jitReport = JitManager.shared.probeDetailed()
         inputSnapshot = InputBridge.shared.snapshot()
+        runM5SampleChain()
     }
 
     /// JNI 静态链路探测：不 dlopen、不创建 JVM，绝不宣称真机已验证。
@@ -309,6 +481,63 @@ struct RuntimeSelfCheckView: View {
         RuntimeBridge.shared.runJniSelfCheck(request: request) { result in
             self.jniResult = result
             self.capability = RuntimeBridge.shared.capability()
+        }
+    }
+
+    /// M4 输入转发契约映射测试（仅契约映射，不调用任何 native 注入接口）。
+    private func runInputForwardingTest() {
+        let contract = InputBridge.shared.forwardingContract()
+        inputForwardingContract = contract
+        let mapped = contract.map(.keyDown(symbol: "space"))
+        forwardTestResult = "契约映射：\(mapped?.summary() ?? "nil")；\(contract.honestNote())"
+        Logging.note("输入转发契约映射测试（未注入游戏）：\(forwardTestResult)")
+    }
+
+    /// M5 纯函数链路自检：内置最小样例 JSON → VersionJsonLoader → ClasspathBuilder → AssetIndexLoader → previewGameCommand。
+    /// 失败显式记录 error 日志，绝不静默成功；不读真实 `.minecraft`。
+    private func runM5SampleChain() {
+        let layout = RuntimeBridge.shared.probeM5Chain()
+        m5LayoutLines = layout.layoutLines()
+        let loadResult = VersionJsonLoader.load(from: Self.sampleVersionJSON)
+        switch loadResult {
+        case .success(let manifest):
+            let resolution = ClasspathBuilder.resolve(manifest: manifest, layout: layout, platform: .iosBeta)
+            let assetResult = AssetIndexLoader.load(from: Self.sampleAssetIndexJSON)
+            let assetSummary: String
+            var assetCount = 0
+            switch assetResult {
+            case .success(let index):
+                let closure = AssetIndexLoader.closure(from: index, layout: layout)
+                assetCount = closure.entries.count
+                assetSummary = closure.summary()
+            case .failure(let error):
+                assetSummary = "样例 assetIndex 解析失败：\(error.localizedDescription)"
+            }
+            let preview = LaunchService.shared.previewGameCommand(
+                manifest: manifest,
+                layout: layout,
+                platform: .iosBeta,
+                profile: LauncherProfile.sample(title: "M5样例"),
+                options: .standard,
+                accessToken: ""
+            )
+            m5ChainSummary = "样例版本 id=\(manifest.id) · \(resolution.summary()) · \(assetSummary)"
+            m5PreviewSummary = preview.summary()
+            m5SampleGameArgs = preview.gameArguments
+            m5Warnings = preview.warnings
+            Logging.structured("M5 纯函数链路自检（样例数据，非真实 .minecraft）", fields: [
+                "versionId": manifest.id,
+                "jarCount": "\(resolution.jars.count)",
+                "nativesCount": "\(resolution.natives.count)",
+                "assetCount": "\(assetCount)",
+                "mainClass": preview.mainClass ?? "缺失"
+            ])
+        case .failure(let error):
+            m5ChainSummary = "M5 样例解析失败（不静默成功）：\(error.localizedDescription)"
+            m5PreviewSummary = "未生成命令行预览"
+            m5SampleGameArgs = []
+            m5Warnings = []
+            Logging.error("M5 样例解析失败（不静默成功）：\(error.localizedDescription)")
         }
     }
 
