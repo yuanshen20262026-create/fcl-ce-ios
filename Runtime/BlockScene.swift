@@ -56,12 +56,26 @@ enum BlockScene {
     /// 生成列主序 16 Float MVP：透视投影 × 双轴缓慢自转 × 相机后移。
     /// 纯函数，不依赖任何设备或时间源；相同输入必得相同输出。
     /// Metal NDC 深度区间为 [0, 1]，故透视矩阵将视空间 z=-near 映射到 0、z=-far 映射到 1。
+    /// 本重载为既有行为（自动双轴自转：yaw = t × 0.5、pitch = t × 0.3），委托给旋转角重载，
+    /// 输出与改前逐位一致（回归安全）。
     /// - Parameters:
     ///   - timeSeconds: 动画经过秒数。
     ///   - aspectRatio: drawable 宽高比（width / height），<= 0 时按 1 处理。
     /// - Returns: 列主序 4×4 矩阵展平的 16 个 Float。
     static func mvpColumnMajor(timeSeconds: Double, aspectRatio: Float) -> [Float] {
         let t = Float(timeSeconds)
+        return mvpColumnMajor(yaw: t * 0.5, pitch: t * 0.3, aspectRatio: aspectRatio)
+    }
+
+    /// 生成列主序 16 Float MVP（旋转角由输入驱动或由时间驱动）。
+    /// 与 `mvpColumnMajor(timeSeconds:aspectRatio:)` 使用同一套透视/平移/`rotateX * rotateY` 组合，
+    /// 仅旋转角来源不同。
+    /// - Parameters:
+    ///   - yaw: 绕 Y 轴旋转角（弧度）。
+    ///   - pitch: 绕 X 轴旋转角（弧度）。
+    ///   - aspectRatio: drawable 宽高比（width / height），<= 0 时按 1 处理。
+    /// - Returns: 列主序 4×4 矩阵展平的 16 个 Float。
+    static func mvpColumnMajor(yaw: Float, pitch: Float, aspectRatio: Float) -> [Float] {
         let aspect = aspectRatio > 0 ? aspectRatio : 1.0
         let near: Float = 0.1
         let far: Float = 100.0
@@ -76,9 +90,9 @@ enum BlockScene {
             0, 0, far * near / (near - far), 0
         ]
 
-        // 双轴旋转：Y 轴 0.5 rad/s，X 轴 0.3 rad/s。
-        let angleY = t * 0.5
-        let angleX = t * 0.3
+        // 双轴旋转：Y 轴 yaw、X 轴 pitch。
+        let angleY = yaw
+        let angleX = pitch
         let cy = cos(angleY)
         let sy = sin(angleY)
         let cx = cos(angleX)

@@ -57,6 +57,15 @@ struct MinecraftDirectoryLayout: Equatable {
         return librariesDirectory.appendingPathComponent(relativePath, isDirectory: false)
     }
 
+    /// assetIndex JSON：`assets/indexes/<indexID>.json`（对 id 中的路径分隔符做安全替换）。
+    func assetIndexJsonURL(_ indexID: String) -> URL {
+        let safeID = indexID.replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+        return assetsDirectory
+            .appendingPathComponent("indexes", isDirectory: true)
+            .appendingPathComponent("\(safeID).json", isDirectory: false)
+    }
+
     /// 资源对象：`assets/objects/<hash前2位>/<hash>`。hash 不足 2 位时用 "00" 兜底（非法 hash 由 AssetIndexLoader 记 warning）。
     func assetObjectURL(_ hash: String) -> URL {
         let prefix = hash.count >= 2 ? String(hash.prefix(2)) : "00"

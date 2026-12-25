@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 应用入口。最低 iOS 15，使用 SwiftUI App 生命周期。
 @main
@@ -6,14 +7,35 @@ struct FCLApp: App {
     @StateObject private var bootstrap = AppBootstrap()
     @StateObject private var container = AppContainer()
 
+    init() {
+        configureTransparentChrome()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(bootstrap)
                 .environmentObject(container)
+                .environmentObject(container.themeStore)
                 .task {
                     bootstrap.prepare()
                 }
+        }
+    }
+
+    /// Tab 栏 / 导航栏透明化（iOS 15 公开 API），让 ScrollView 类页面透出根背景。
+    /// 已知限制：`Form` 页面在 iOS 15 仍保留系统分组背景（`.scrollContentBackground` 为 iOS 16+）。
+    private func configureTransparentChrome() {
+        if #available(iOS 15.0, *) {
+            let tabBarAppearance = UITabBarAppearance()
+            tabBarAppearance.configureWithTransparentBackground()
+            UITabBar.appearance().standardAppearance = tabBarAppearance
+            UITabBar.appearance().scrollEdgeAppearance = tabBarAppearance
+
+            let navigationBarAppearance = UINavigationBarAppearance()
+            navigationBarAppearance.configureWithTransparentBackground()
+            UINavigationBar.appearance().standardAppearance = navigationBarAppearance
+            UINavigationBar.appearance().scrollEdgeAppearance = navigationBarAppearance
         }
     }
 }

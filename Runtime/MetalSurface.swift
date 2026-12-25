@@ -155,6 +155,13 @@ final class MetalSurface: UIView {
     }
     /// 遥测接收者（弱持有，避免循环引用）。
     weak var telemetry: MetalSurfaceTelemetry?
+    /// 输入驱动的立方体旋转状态（仅作用于 M4 几何自检，未注入游戏）。
+    var inputRotation: CubeRotationState = .automatic {
+        didSet {
+            guard oldValue != inputRotation else { return }
+            cubeRenderer?.setRotation(inputRotation)
+        }
+    }
 
     private(set) var device: MTLDevice?
     private(set) var commandQueue: MTLCommandQueue?
@@ -359,6 +366,7 @@ final class MetalSurface: UIView {
                 let renderer = try CubeRenderer(device: device)
                 cubeRenderer = renderer
                 renderer.rebuildDepthTexture(metalLayer.drawableSize)
+                renderer.setRotation(inputRotation)
             }
             return true
         } catch {

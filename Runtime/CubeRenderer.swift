@@ -65,6 +65,8 @@ final class CubeRenderer {
     private let indexBuffer: MTLBuffer
     private var depthTexture: MTLTexture? = nil
     private let startedAt: Date = Date()
+    /// 当前旋转状态（默认自动双轴自转，保持 M4 既有行为；可由输入驱动覆盖）。
+    private var rotation: CubeRotationState = .automatic
 
     /// 创建全部 Metal 资源；任一失败即抛错，绝不静默成功。
     init(device: MTLDevice) throws {
@@ -149,6 +151,11 @@ final class CubeRenderer {
         }
     }
 
+    /// 设置旋转状态（仅作用于 M4 几何自检立方体，不注入游戏）。
+    func setRotation(_ state: CubeRotationState) {
+        rotation = state
+    }
+
     /// 返回当前深度纹理（若尺寸变化则尝试重建），供 `MetalSurface` 绑定 depthAttachment。
     func currentDepthTexture(for size: CGSize) -> MTLTexture? {
         let width = Int(size.width.rounded(.up))
@@ -172,7 +179,16 @@ final class CubeRenderer {
         }
         let aspect = drawableSize.height > 0 ? Float(drawableSize.width / drawableSize.height) : 1.0
         let elapsed = Date().timeIntervalSince(startedAt)
-        let mvp = BlockScene.mvpColumnMajor(timeSeconds: elapsed, aspectRatio: aspect)
+        let mvp: [Float]
+        if rotation.isAutomatic {
+            mvp = BlockScene.mvpColumnMajor(timeSeconds: elapsed, aspectRatio: aspect)
+        } else {
+            mvp = BlockScene.mvpColumnMajor(
+                yaw: rotation.yaw,
+                pitch: rotation.pitch,
+                aspectRatio: aspect
+            )
+        }
 
         encoder.setRenderPipelineState(pipelineState)
         encoder.setDepthStencilState(depthState)

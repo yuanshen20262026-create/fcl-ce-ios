@@ -23,6 +23,11 @@ struct RuntimeSelfCheckView: View {
     @State private var m4Proposal: DisplayBridgeProposal = RuntimeBridge.shared.probeM4Chain()
     @State private var inputForwardingContract: DisplayInputForwardingContract = InputBridge.shared.forwardingContract()
     @State private var forwardTestResult: String = "尚未发送契约映射测试"
+    // M4 输入驱动旋转（经 InputBridge 分发，仅作用于自检立方体，未注入游戏）
+    @State private var cubeInputState = CubeInputState()
+    @State private var cubeRotation: CubeRotationState = .automatic
+    @State private var inputListenerID: ListenerID? = nil
+    @State private var isDraggingSurface: Bool = false
 
     // M5 状态
     @State private var m5LayoutLines: [String] = MinecraftDirectoryLayout.defaultLayout.layoutLines()
@@ -30,6 +35,7 @@ struct RuntimeSelfCheckView: View {
     @State private var m5PreviewSummary: String = "尚未生成命令行预览"
     @State private var m5SampleGameArgs: [String] = []
     @State private var m5Warnings: [String] = []
+    @State private var localScanResult: LocalScanResult? = nil
 
     var body: some View {
         ScrollView {
@@ -50,6 +56,10 @@ struct RuntimeSelfCheckView: View {
         .navigationTitle("运行时自检")
         .onAppear {
             reloadAll()
+            registerInputListener()
+        }
+        .onDisappear {
+            unregisterInputListener()
         }
     }
 
@@ -60,7 +70,7 @@ struct RuntimeSelfCheckView: View {
             Label("M4/M5 代码链路已实现，但真机未验证、仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("M4 提供显示桥契约、结构化图形转译链与最小立方体几何自检（非 MC 方块 / 非游戏画面）；M5 提供版本 JSON 解析、Classpath 展开、Asset 闭包与命令行预览（样例数据，非真实 .minecraft）。全程零第三方二进制、不 dlopen 真实图形库、未注入游戏。须真机侧载 + 部署合规 JRE/图形库后验证；start() 仍失败、status() 恒为 .notIntegrated、isGameRuntimeReady() 恒 false，不宣称游戏可玩。")
+            Text("M4 提供显示桥契约、结构化图形转译链与最小立方体几何自检（非 MC 方块 / 非游戏画面），立方体可由输入事件驱动旋转（仅作用于自检，未注入游戏）；M5 提供版本 JSON 解析、Classpath 展开、Asset 闭包与命令行预览（样例数据 + 本地 .minecraft 只读扫描，未启动游戏）。全程零第三方二进制、不 dlopen 真实图形库、未注入游戏。须真机侧载 + 部署合规 JRE/图形库后验证；start() 仍失败、status() 恒为 .notIntegrated、isGameRuntimeReady() 恒 false，不宣称游戏可玩。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -79,18 +89,18 @@ struct RuntimeSelfCheckView: View {
                 Text("M4 几何自检立方体").tag(MetalRenderMode.cubeSelfCheck)
             }
             .pickerStyle(.segmented)
-            GameSurfaceHostingView(
-                rendererName: renderMode == .cubeSelfCheck ? "M4-CubeSelfCheck" : "M2-ColorFrame",
-                renderMode: renderMode,
-                telemetry: telemetry
-            )
-            .frame(height: 180)
-            .cornerRadius(10)
+            interactiveCubeSurface
             Text(renderMode == .cubeSelfCheck
-                 ? "M4 几何自检，非游戏画面 / 非 MC 方块（纯 Metal 深度测试立方体，与真机 GL4ES→MetalANGLE 链路不同）"
+                 ? "M4 几何自检（可交互旋转）：事件经 InputBridge 分发，仅作用于本自检立方体，未注入游戏（纯 Metal 深度测试立方体，与真机 GL4ES→MetalANGLE 链路不同）"
                  : "M2 纯色帧：清屏固定色 RGB(0.12, 0.35, 0.68)，仅验证成帧管线，非游戏画面。")
                 .font(.caption)
                 .foregroundStyle(.orange)
+            if renderMode == .cubeSelfCheck {
+                Text(cubeRotationSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                cubeControlButtons
+            }
             Text(telemetry.snapshot.summary())
                 .font(.footnote)
             Text("最近帧时间：\(formattedDate(telemetry.snapshot.lastFrameAt))")
@@ -145,6 +155,77 @@ struct RuntimeSelfCheckView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// M4 自检表面 + 拖拽手势（把触点归一化到 0...1 后经 InputBridge 分发，不绕过输入管线）。
+    private var interactiveCubeSurface: some View {
+        GeometryReader { geometry in
+            GameSurfaceHostingView(
+                rendererName: renderMode == .cubeSelfCheck ? "M4-CubeSelfCheck" : "M2-ColorFrame",
+                renderMode: renderMode,
+                inputRotation: cubeRotation,
+                telemetry: telemetry
+            )
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let normalizedX = self.normalizedCoordinate(value.location.x, extent: geometry.size.width)
+                        let normalizedY = self.normalizedCoordinate(value.location.y, extent: geometry.size.height)
+                        if self.isDraggingSurface {
+                            InputBridge.shared.send(.pointerMove(x: normalizedX, y: normalizedY))
+                        } else {
+                            self.isDraggingSurface = true
+                            InputBridge.shared.send(.pointerDown(x: normalizedX, y: normalizedY))
+                        }
+                    }
+                    .onEnded { value in
+                        let normalizedX = self.normalizedCoordinate(value.location.x, extent: geometry.size.width)
+                        let normalizedY = self.normalizedCoordinate(value.location.y, extent: geometry.size.height)
+                        self.isDraggingSurface = false
+                        InputBridge.shared.send(.pointerUp(x: normalizedX, y: normalizedY))
+                    }
+            )
+        }
+        .frame(height: 180)
+        .cornerRadius(10)
+    }
+
+    private var cubeRotationSummary: String {
+        if cubeRotation.isAutomatic {
+            return "旋转状态：自动双轴自转（未注入游戏）"
+        }
+        return String(
+            format: "旋转状态：手动 yaw=%.2f pitch=%.2f（事件经 InputBridge 分发，未注入游戏）",
+            cubeRotation.yaw,
+            cubeRotation.pitch
+        )
+    }
+
+    /// 方向键 + 重置按钮（无障碍可达；仍只驱动自检立方体）。
+    private var cubeControlButtons: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button("← yaw-") { sendCubeKey("arrowLeft") }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("左转立方体")
+                Button("→ yaw+") { sendCubeKey("arrowRight") }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("右转立方体")
+                Button("↑ pitch+") { sendCubeKey("arrowUp") }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("上仰立方体")
+                Button("↓ pitch-") { sendCubeKey("arrowDown") }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("下俯立方体")
+            }
+            Button("重置为自动旋转") {
+                resetCubeRotation()
+            }
+            .buttonStyle(.bordered)
+            Text("方向键 / 拖拽事件经 InputBridge 分发（日志保持「未注入游戏」）；离开本页自动注销监听。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var jitCard: some View {
@@ -277,8 +358,24 @@ struct RuntimeSelfCheckView: View {
 
     private var m5MinecraftCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("M5 .minecraft 加载（纯函数代码链路）", systemImage: "folder.badge.gearshape")
+            Label("M5 .minecraft 加载（样例预览 + 沙盒只读扫描）", systemImage: "folder.badge.gearshape")
                 .font(.headline)
+            m5SampleSection
+            Divider()
+            m5SandboxScanSection
+            Text("代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏。")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// 样例预览（保留既有的内置最小样例链路与原有文案）。
+    private var m5SampleSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("样例预览").font(.subheadline.bold())
             ForEach(m5LayoutLines, id: \.self) { line in
                 Text(line).font(.caption).foregroundStyle(.secondary)
             }
@@ -308,13 +405,57 @@ struct RuntimeSelfCheckView: View {
             Text("样例数据，非真实 .minecraft，未启动游戏；iOS natives 按 osx Beta 近似匹配，须 V9 真机校验。")
                 .font(.caption)
                 .foregroundStyle(.orange)
-            Text("代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏。")
-                .font(.footnote)
-                .foregroundStyle(.orange)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// 沙盒扫描结果（新增：只读扫描真实 `.minecraft/versions`，不下载、不写文件）。
+    private var m5SandboxScanSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("沙盒扫描结果").font(.subheadline.bold())
+            Button("扫描本地 .minecraft（只读）") {
+                runLocalScan()
+            }
+            .buttonStyle(.bordered)
+            if let result = localScanResult {
+                Text(result.honestNotice())
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text(result.summary())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !result.versions.isEmpty {
+                    ForEach(result.versions, id: \.id) { version in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(version.summaryLine())
+                                .font(.caption)
+                                .foregroundStyle(version.isFullyReady ? Color.secondary : Color.orange)
+                            if !version.warnings.isEmpty {
+                                ForEach(Array(version.warnings.prefix(4).enumerated()), id: \.offset) { _, warning in
+                                    Text("  · \(warning)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !result.scanWarnings.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("扫描告警：").font(.caption.bold())
+                        ForEach(result.scanWarnings, id: \.self) { warning in
+                            Text("· \(warning)").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                Text("只读扫描：不下载、不校验 SHA-1、不启动游戏；真实启动仍需真机侧载 + JRE/图形库（V9/V11）。扫描成功也不代表真机已验证（M5 链路仍标记为代码链路已实现、待真机验证）。")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else {
+                Text("尚未扫描：点击上方按钮只读扫描 \(MinecraftDirectoryLayout.defaultLayout.versionsDirectory.path)；不会创建目录、不会下载任何文件。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var capabilityCard: some View {
@@ -553,6 +694,67 @@ struct RuntimeSelfCheckView: View {
         inputSnapshot = InputBridge.shared.snapshot()
         inputTestResult = "临时监听收到：\(received.joined(separator: " → "))；监听器已注销；未注入游戏。"
         Logging.note("运行时自检输入管线完成（未注入游戏）：\(inputTestResult)")
+    }
+
+    // MARK: - M4 输入驱动旋转（经 InputBridge，未注入游戏）
+
+    /// 注册 InputBridge 监听（onAppear 调用；已注册时跳过，防止重复注册）。
+    private func registerInputListener() {
+        guard inputListenerID == nil else { return }
+        inputListenerID = InputBridge.shared.addListener { event in
+            var state = self.cubeInputState
+            if state.handle(event) {
+                self.cubeInputState = state
+                if self.cubeRotation != state.rotation {
+                    self.cubeRotation = state.rotation
+                }
+                self.inputSnapshot = InputBridge.shared.snapshot()
+            }
+        }
+        Logging.note("M4 自检输入监听已注册（仅作用于自检立方体，未注入游戏）")
+    }
+
+    /// 注销 InputBridge 监听（onDisappear 调用）。
+    private func unregisterInputListener() {
+        if let listenerID = inputListenerID {
+            InputBridge.shared.removeListener(listenerID)
+            inputListenerID = nil
+            Logging.note("M4 自检输入监听已注销")
+        }
+    }
+
+    /// 发送方向键事件（经 InputBridge；仅作用于 M4 自检立方体）。
+    private func sendCubeKey(_ symbol: String) {
+        InputBridge.shared.send(.keyDown(symbol: symbol))
+    }
+
+    /// 重置为自动双轴自转（本地纯函数 + 同步 @State）。
+    private func resetCubeRotation() {
+        cubeInputState.resetToAutomatic()
+        cubeRotation = cubeInputState.rotation
+        Logging.note("M4 自检立方体已重置为自动旋转（仅作用于自检，未注入游戏）")
+    }
+
+    /// 把触点像素坐标归一化到 0...1。
+    private func normalizedCoordinate(_ value: CGFloat, extent: CGFloat) -> Float {
+        guard extent > 0 else { return 0 }
+        let ratio = Double(value / extent)
+        return Float(min(1.0, max(0.0, ratio)))
+    }
+
+    // MARK: - M5 沙盒只读扫描
+
+    /// 只读扫描本地 `.minecraft/versions`（不创建目录、不写文件、不下载；失败进 warnings/parseError）。
+    private func runLocalScan() {
+        let layout = MinecraftDirectoryLayout.defaultLayout
+        let result = MinecraftLocalScanner.scan(layout: layout, platform: .iosBeta, fileManager: .default)
+        localScanResult = result
+        Logging.structured("M5 沙盒扫描完成", fields: [
+            "versionsDirectoryExists": "\(result.versionsDirectoryExists)",
+            "versionCount": "\(result.versions.count)",
+            "readyCount": "\(result.readyVersionCount)",
+            "warningCount": "\(result.scanWarnings.count)"
+        ])
     }
 
     /// 验证禁止静默成功不变量：start() 必须如实返回失败。

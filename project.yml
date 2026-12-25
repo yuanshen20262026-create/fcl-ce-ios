@@ -33,6 +33,7 @@ targets:
       - path: Resources/Localizations
       - path: Resources/Rules
       - path: Resources/Disclaimers
+      - path: Resources/Wallpapers
     info:
       path: App/Info.plist
     entitlements:
