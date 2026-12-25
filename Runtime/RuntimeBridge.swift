@@ -1,6 +1,6 @@
 import Foundation
 
-/// 运行时状态机；M2 停留在 notIntegrated，JVM 集成属后续里程碑。
+/// 运行时状态机；M3 仍停留在 notIntegrated，JVM 集成与真机字节码执行属后续真机验证。
 enum RuntimeStatus: String {
     case idle
     case starting
@@ -18,7 +18,7 @@ enum RuntimeUnavailability: String {
     case inputBridgePending
     case jvmNotIntegrated
 
-    /// 面向用户的可读原因。
+    /// 面向用户的可读原因（M3 本体诚实边界）。
     var reason: String {
         switch self {
         case .notIntegrated:
@@ -30,7 +30,7 @@ enum RuntimeUnavailability: String {
         case .inputBridgePending:
             return "输入桥接尚未接入"
         case .jvmNotIntegrated:
-            return "JVM 尚未集成（M2 仅提供底层能力探测与事件分发，不启动游戏进程）"
+            return "JNI 链路已实现，须真机侧载 + 部署 JRE 后验证；M4/M5 渲染方块与 .minecraft 未集成，不启动游戏"
         }
     }
 }
@@ -44,9 +44,18 @@ protocol RuntimeBridging: AnyObject {
     func capability() -> RuntimeCapability
 }
 
-/// M2 桥接实现：能力位来自真实探测，但启动许可恒为失败（禁止静默成功）。
+/// M3 桥接实现：能力位来自真实探测与 JNI 自检证据，但启动许可恒为失败（禁止静默成功）。
 final class RuntimeBridge: RuntimeBridging {
+    /// 进程内共享实例，确保真机 JNI 自检证据跨 UI 实例一致可见。
+    static let shared = RuntimeBridge()
+
     private(set) var currentStatus: RuntimeStatus = .notIntegrated
+    /// 仅在真机真实执行过一次 Java 字节码且全部无异常返回时才缓存。
+    private(set) var lastVerifiedJniResult: JniLaunchResult?
+    /// 最近一次 JNI 自检失败原因（用于区分「未验证」与「真机链路失败」）。
+    private(set) var lastJniFailure: JniLaunchError?
+
+    private let jniStateLock = NSLock()
 
     func start(command: [String], environment: [String: String]) async -> Result<Void, FclError> {
         _ = environment
@@ -77,21 +86,118 @@ final class RuntimeBridge: RuntimeBridging {
         return buildSnapshot()
     }
 
-    /// 聚合三路真实探测结果，生成能力快照。
-    /// 注意：`jvmIntegrated` 恒为 false，故 `isGameRuntimeReady()` 恒为 false。
+    // MARK: - JNI 链路探测与自检
+
+    /// 构造最小自检请求：部署根来自 `JreAssetCatalog`，JVM 参数复用 `LaunchService.assembleJvmArguments` 的确定性拼装。
+    /// `accessToken` 传空串；诊断参数仅含 `-Dfclce.hasToken`，绝不写入令牌明文。
+    func defaultJniSelfCheckRequest(verifyArchiveSHA256: Bool = false) -> JniLaunchRequest {
+        return JniLaunchRequest(
+            deploymentPlan: JreAssetCatalog.deploymentPlan(for: JreAssetCatalog.defaultAsset),
+            jvmArguments: Self.minimalSelfCheckArguments(),
+            mode: .bootstrapVersionAndHello,
+            helloMessage: "FCL-CE JNI bootstrap OK",
+            verifyArchiveSHA256: verifyArchiveSHA256
+        )
+    }
+
+    /// 静态链路探测：只检查 ABI 布局、关键 dylib 路径与参数数量；不 dlopen、不创建 JVM。
+    /// 返回值 `outcome` 恒为 `.failed(.deviceVerificationRequired / .jreNotDeployed / .invalidAbiLayout)`，
+    /// 绝不会更新 `lastVerifiedJniResult`。
+    func probeJniChain() -> JniLaunchResult {
+        let plan = JreAssetCatalog.deploymentPlan(for: JreAssetCatalog.defaultAsset)
+        return JvmLauncher.shared.probeChain(plan: plan, arguments: Self.minimalSelfCheckArguments())
+    }
+
+    /// 同步执行真实 JNI 自检（供设计契约兼容）；仅当 `.succeeded` 时缓存真机证据。
+    func runJniSelfCheck(request: JniLaunchRequest) -> JniLaunchResult {
+        let result = JvmLauncher.shared.runSelfCheck(request: request)
+        cacheJniResult(result)
+        Logging.structured("JNI 自检完成", fields: result.logFields())
+        return result
+    }
+
+    /// 异步执行真实 JNI 自检（UI 首选，不阻塞主线程），结果在主队列回传。
+    func runJniSelfCheck(
+        request: JniLaunchRequest,
+        completion: @escaping (JniLaunchResult) -> Void
+    ) {
+        JvmLauncher.shared.runSelfCheck(request: request) { [weak self] result in
+            guard let self = self else { return }
+            self.cacheJniResult(result)
+            Logging.structured("JNI 自检完成", fields: result.logFields())
+            completion(result)
+        }
+    }
+
+    // MARK: - 私有实现
+
+    /// 最小自检 JVM 参数：复用 LaunchService 的纯函数拼装，令牌传空串。
+    private static func minimalSelfCheckArguments() -> [String] {
+        let profile = LauncherProfile.sample(title: "JNI自检")
+        let options = LaunchOptions.standard
+        return LaunchService.assembleJvmArguments(
+            profile: profile,
+            options: options,
+            accessToken: "",
+            userHome: Paths.applicationSupportRoot,
+            gameDirectory: profile.runDirectory,
+            nativesDirectory: Paths.applicationSupportRoot.appendingPathComponent("natives", isDirectory: true)
+        )
+    }
+
+    private func cacheJniResult(_ result: JniLaunchResult) {
+        jniStateLock.lock()
+        if result.outcome == .succeeded {
+            lastVerifiedJniResult = result
+            lastJniFailure = nil
+        } else {
+            // 新的自检失败不得沿用旧的成功证据，避免误导为「真机已验证」。
+            lastVerifiedJniResult = nil
+            lastJniFailure = result.error
+        }
+        jniStateLock.unlock()
+    }
+
+    private func jniEvidence() -> (JniChainStatus, String?) {
+        jniStateLock.lock()
+        let verified = lastVerifiedJniResult
+        let failure = lastJniFailure
+        jniStateLock.unlock()
+
+        if let verified = verified, verified.outcome == .succeeded {
+            return (.verifiedOnDevice, verified.summary())
+        }
+        if let failure = failure {
+            switch failure {
+            case .jreNotDeployed(_), .deviceVerificationRequired(_), .customClassRequiresDevice(_), .multipleVMNotSupported:
+                return (.codeReadyUnverified, failure.reason)
+            default:
+                return (.failedOnDevice(failure.reason), failure.reason)
+            }
+        }
+        return (.codeReadyUnverified, "代码链路已实现，须真机侧载 + 部署 JRE 后验证；本版仍不能进游戏")
+    }
+
+    /// 聚合三路真实探测与 JNI 证据，生成能力快照。
+    /// 注意：`gameplaySubsystemsReady` 恒为 false，故 `isGameRuntimeReady()` 恒为 false。
     private func buildSnapshot() -> RuntimeCapability {
         let graphicsProbe = MetalSurface.probeGraphicsCapability()
         let jitReport = JitManager.shared.probeDetailed()
         let inputSnapshot = InputBridge.shared.snapshot()
+        let (jniStatus, jniDetail) = jniEvidence()
+        let verified = (jniStatus == .verifiedOnDevice)
         return RuntimeCapability(
             jit: jitReport.capability.isUsable,
             graphics: graphicsProbe.pipelineAvailable,
             input: true,
             relay: false,
-            jvmIntegrated: false,
+            jvmIntegrated: verified,
+            gameplaySubsystemsReady: false,
+            jniChainStatus: jniStatus,
             jitDetail: jitReport.conclusion,
             graphicsDetail: graphicsProbe.summary(),
             inputDetail: "\(inputSnapshot.summary())（仅事件分发管线，未注入游戏）",
+            jniDetail: jniDetail,
             probedAt: Date()
         )
     }

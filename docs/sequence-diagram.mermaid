@@ -1,0 +1,123 @@
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant SC as RuntimeSelfCheckView
+    participant RB as RuntimeBridge
+    participant JL as JvmLauncher
+    participant CAT as JreAssetCatalog
+    participant FM as FileManager
+    participant ABI as JniAbi / Darwin
+    participant SYM as JniSymbolTable
+    participant JVM as libjvm.dylib (JNI_CreateJavaVM)
+    participant RC as RuntimeCapability
+    participant LG as Logging
+
+    %% 1) 链路静态探测（不创建 JVM，不宣称已验证）
+    U->>SC: 打开运行时自检 / 点击「重新探测」
+    SC->>RB: capability()
+    RB->>RB: buildSnapshot()
+    RB->>JL: probeChain(plan, arguments)
+    JL->>CAT: deploymentPlan(for: defaultAsset)
+    CAT-->>JL: JreDeploymentPlan (runtimeRoot / keyDylibURLs / archiveURL)
+    JL->>ABI: validateStructLayout()
+    ABI-->>JL: 布局断言通过 / .invalidAbiLayout
+    JL->>FM: fileExists(atPath:) 逐项校验 keyDylibURLs
+    FM-->>JL: 缺失清单 / 全部存在
+    JL-->>RB: JniLaunchResult(outcome, dlopenTargetPath, jniSymbolResolved=false, argumentCount, iosDebuggerPreconditions)
+    RB->>RC: 组装快照(jniChainStatus=.codeReadyUnverified, jvmIntegrated=false, gameplaySubsystemsReady=false)
+    RC-->>RB: RuntimeCapability
+    RB-->>SC: 能力快照（isGameRuntimeReady()==false）
+    SC->>SC: 显示「代码链路已实现，须真机侧载 + 部署 JRE 后验证」
+
+    %% 2) 真机侧载 + 部署 JRE 后的真实 JNI 自检
+    U->>SC: 点击「执行 JNI 字节码自检（需已部署 JRE）」
+    SC->>RB: runJniSelfCheck(request)
+    RB->>JL: runSelfCheck(request)
+    Note over JL: 专有串行后台队列执行；不阻塞主线程
+    JL->>JL: verifyDeployment(request)
+    opt verifyArchiveSHA256 == true 且 archiveURL 存在
+        JL->>CAT: verify(data: archiveData, matches: asset)
+        CAT-->>JL: JreAssetVerification(isMatch)
+        alt 校验失败
+            JL-->>RB: .failure(.archiveVerificationFailed)
+        end
+    end
+    alt 关键 dylib 缺失
+        JL-->>RB: .failure(.jreNotDeployed(missing))
+        RB-->>SC: 展示缺失路径与侧载/部署引导
+    else 关键 dylib 全部存在
+        JL->>ABI: dlopen(lib/server/libjvm.dylib, RTLD_NOW|RTLD_LOCAL)
+        alt dlopen 失败
+            ABI->>ABI: dlerror()
+            ABI-->>JL: nil + 真实错误串
+            JL-->>RB: .failure(.dlopenFailed(path, detail))
+        else dlopen 成功
+            ABI-->>JL: handle
+            JL->>ABI: dlsym(handle, "JNI_CreateJavaVM")
+            alt 符号缺失
+                ABI-->>JL: nil
+                JL->>ABI: dlclose(handle)（未创建 VM，安全）
+                JL-->>RB: .failure(.symbolNotFound)
+            else 符号命中
+                ABI-->>JL: JniCreateJavaVM 函数指针（jniSymbolResolved=true）
+                JL->>JL: assembleInitArgs(arguments)：version=JNI_VERSION_1_8, ignoreUnrecognized=JNI_FALSE
+                JL->>JVM: JNI_CreateJavaVM(&vmTablePtr, &envTablePtr, &initArgs)
+                alt 返回非 JNI_OK 或表指针为空
+                    JVM-->>JL: 负错误码
+                    JL->>ABI: free(options/strdup) + dlclose(handle)
+                    JL-->>RB: .failure(.createVMFailed(code))
+                else JNI_OK
+                    JVM-->>JL: vmTablePtr / envTablePtr（vmCreated=true）
+                    JL->>SYM: JniSymbolTable.open / attach(vmTablePtr, envTablePtr)
+                    JL->>SYM: getVersion()（槽 4）
+                    SYM-->>JL: 0x00010008 / 其他
+                    alt 版本不符
+                        JL-->>RB: .failure(.invalidAbiLayout)
+                    else 版本校验通过
+                        %% 版本探测：System.getProperty("java.version")
+                        JL->>SYM: findClass("java/lang/System")（槽 6）
+                        SYM-->>JL: jclass / nil + ExceptionOccurred(槽15)
+                        JL->>SYM: getStaticMethodID(cls, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;")（槽 113）
+                        SYM-->>JL: jmethodID
+                        JL->>SYM: newStringUTF("java.version")（槽 167）
+                        JL->>SYM: callStaticObjectMethodA(cls, mid, [jstring])（槽 116）
+                        SYM-->>JL: jstring (javaVersion)
+                        JL->>SYM: getStringUTFChars / releaseStringUTFChars（槽 169/170）
+                        JL->>SYM: deleteLocalRef（槽 23）释放局部引用
+                        %% HelloWorld：System.out.println(message)
+                        JL->>SYM: getStaticFieldID(cls, "out", "Ljava/io/PrintStream;")（槽 144）
+                        JL->>SYM: getStaticObjectField(cls, field)（槽 145）
+                        JL->>SYM: findClass("java/io/PrintStream") + getMethodID("println", "(Ljava/lang/String;)V")（槽 6/33）
+                        JL->>SYM: newStringUTF(message) + callVoidMethodA(out, mid, [jstring])（槽 63）
+                        SYM-->>JL: 无待决异常
+                        opt 任一步返回 nil 或 hasPendingException()
+                            JL->>SYM: clearException()（槽 17）
+                            JL-->>RB: .failure(.findClassFailed / .methodOrFieldNotFound / .jniException)
+                        end
+                        JL->>SYM: destroyJavaVM()（槽 3）
+                        SYM-->>JL: JNI_OK 或 JNI_ERR（记录，不强求卸载成功）
+                        Note over JL: vmCreated==true，不强行 dlclose（避免卸载含活跃线程的 dylib）
+                        JL-->>RB: JniLaunchResult(outcome=.succeeded, javaVersion, helloOutput, argumentCount, verifiedAt)
+                    end
+                end
+            end
+        end
+    end
+
+    %% 3) 能力快照更新与禁止静默成功
+    RB->>RB: 仅当 .succeeded 时缓存 lastVerifiedJniResult
+    RB->>RC: 重新 buildSnapshot()
+    RC->>RC: jvmIntegrated = (lastVerifiedJniResult?.outcome == .succeeded)
+    RC->>RC: jniChainStatus = jvmIntegrated ? .verifiedOnDevice : .codeReadyUnverified/.failedOnDevice
+    RC->>RC: isGameRuntimeReady() = jvmIntegrated && jit && graphics && input && gameplaySubsystemsReady(false)
+    RC-->>RB: RuntimeCapability（isGameRuntimeReady() 仍恒 false）
+    RB-->>SC: JniLaunchResult + 能力快照
+    SC->>LG: structured("JNI 自检完成", fields: outcome / javaVersion / dlopenTargetPath / argumentCount)
+    SC-->>U: 显示真实字节码自检结果或明确失败原因
+
+    %% 4) start() 仍如实失败
+    U->>SC: 点击「调用 RuntimeBridge.start()（应如实失败）」
+    SC->>RB: start(command, environment) async
+    RB->>LG: structured("运行时未集成，拒绝启动", fields: capability.summary())
+    RB-->>SC: .failure(FclError RUNTIME_NOT_INTEGRATED)
+    SC-->>U: 显示「JNI 代码链路已实现，但 M4/M5 渲染方块与 .minecraft 未集成，本版不能进游戏」

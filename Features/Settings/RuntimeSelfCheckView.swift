@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// 运行时自检视图（M2 + M3 前置）：
-/// 直观展示「真实 Metal 纯色帧 + 真实 JIT 探测结论 + JRE 运行时资产清单 + 能力快照 + 输入事件分发」，
-/// 顶部与底部均明确「游戏运行时未集成、start() 仍失败、不代表游戏可玩」。
+/// 运行时自检视图（M2 + M3 本体）：
+/// 直观展示「真实 Metal 纯色帧 + 真实 JIT 探测结论 + JRE 资产清单与部署路径 + JNI/JVM 链路 + 能力快照 + 输入事件分发」，
+/// 顶部明确「JNI 代码链路已实现但须真机验证、本版仍不能进游戏、start() 仍失败」。
 /// 复用 `GameSurfaceHostingView` / `MetalSurfaceTelemetry`，不另造渲染通道。
 struct RuntimeSelfCheckView: View {
     @StateObject private var telemetry = MetalSurfaceTelemetry()
@@ -10,7 +10,11 @@ struct RuntimeSelfCheckView: View {
     @State private var capability: RuntimeCapability = .launcherOnly
     @State private var inputSnapshot = InputBridgeSnapshot()
     @State private var inputTestResult: String = "尚未发送测试事件"
-    @State private var startResult: String = "未调用 start()（JVM 尚未集成）"
+    @State private var startResult: String = "未调用 start()（游戏运行时未集成）"
+    @State private var jniResult: JniLaunchResult = JniLaunchResult(
+        outcome: .failed(.deviceVerificationRequired("尚未执行链路探测")),
+        iosDebuggerPreconditions: JniAbi.iosDebuggerPreconditions
+    )
 
     var body: some View {
         ScrollView {
@@ -19,6 +23,7 @@ struct RuntimeSelfCheckView: View {
                 metalCard
                 jitCard
                 jreAssetCard
+                jniChainCard
                 capabilityCard
                 inputCard
                 startCard
@@ -36,10 +41,10 @@ struct RuntimeSelfCheckView: View {
 
     private var honestyBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("游戏运行时未集成", systemImage: "exclamationmark.triangle.fill")
+            Label("JNI 代码链路已实现，但真机未验证、仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("M2 / M3 前置仅验证底层能力并规划 JRE 资产清单与 JVM 参数：Metal 纯色帧、JIT 真实探测、输入事件分发、资产元数据与 SHA-256 校验能力。start() 仍失败、status() 恒为 .notIntegrated，不代表游戏可玩。")
+            Text("M3 本体已用原创 JNI 1.8 ABI 声明实现 dlopen/dlsym → JNI_CreateJavaVM → GetVersion 门控 → 最小 JDK 引导类字节码自检的代码链路，但本版未随包附带 JRE、未做真机验证。须真机侧载 + 部署 JRE 后验证；start() 仍失败、status() 恒为 .notIntegrated、isGameRuntimeReady() 恒 false，不宣称游戏可玩。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -119,12 +124,79 @@ struct RuntimeSelfCheckView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             }
-            Text("资产未随包；需真机侧载环境下载校验后 dlopen；JVM 拉起 / 显示桥 / 图形转译 / 输入注入属 M3–M5，尚未集成。")
+            Text("资产未随包；需真机侧载环境下载校验后由 JvmLauncher 经 dlopen 加载；显示桥 / 方块渲染 / 输入注入属 M4–M5，尚未集成。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
             Text("Half-JIT 资产的官方 SHA-256 未探明，清单留空，禁止臆造或静默通过校验。本页仅展示清单与路径规划，不提供「一键下载并运行」入口。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var jniChainCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("JNI / JVM 链路（M3 本体）", systemImage: "terminal")
+                .font(.headline)
+
+            HStack(spacing: 10) {
+                Button("静态链路探测（不创建 JVM）") {
+                    runJniChainProbe()
+                }
+                .buttonStyle(.bordered)
+                Button("执行 JNI 字节码自检（须已部署 JRE）") {
+                    runJniBytecodeSelfCheck()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            Group {
+                Text("ABI 布局断言：\(JniAbi.validateStructLayout() ? "通过（JniVMOption=16B / JniVMInitArgs=24B，GetVersion=4）" : "失败：\(JniAbi.layoutDiagnostics() ?? "未知差异")")")
+                Text("dlopen 目标：\(jniResult.dlopenTargetPath ?? defaultLibjvmPath)")
+                Text("JNI_CreateJavaVM 函数在位：\(jniResult.jniSymbolResolved ? "已解析" : "未解析（静态探测不 dlopen，或未命中符号）")")
+                Text("JVM 参数数量：\(jniResult.argumentCount) 条（ignoreUnrecognized=JNI_FALSE）")
+                Text("结论：\(jniResult.outcome.rawValue) · 真机字节码验证时间：\(formattedDate(jniResult.verifiedAt))")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            if let javaVersion = jniResult.javaVersion, !javaVersion.isEmpty {
+                Text("java.version：\(javaVersion)（真实 JNI 调用返回）")
+                    .font(.footnote)
+            }
+            if let helloOutput = jniResult.helloOutput, !helloOutput.isEmpty {
+                Text("System.out.println 文本：\(helloOutput)（无待决 Java 异常）")
+                    .font(.footnote)
+            }
+            if let error = jniResult.error {
+                Text("失败原因：\(error.reason)")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+
+            if !jniResult.trace.isEmpty {
+                Text("执行追踪：").font(.caption.bold())
+                ForEach(jniResult.trace.indices, id: \.self) { index in
+                    let step = jniResult.trace[index]
+                    Text("\(step.succeeded ? "✓" : "✗") \(step.stage)\(step.detail.map { "：\($0)" } ?? "")")
+                        .font(.caption)
+                        .foregroundStyle(step.succeeded ? .secondary : .orange)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("真机 LLDB 调试前置条件（非 JVM 参数，不会写入 JavaVMInitArgs）：")
+                    .font(.caption.bold())
+                ForEach(jniResult.iosDebuggerPreconditions, id: \.self) { command in
+                    Text(command).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            Text("诚实边界：代码链路已实现，须真机侧载 + 部署 JRE 后验证；本版仍不能进游戏，不提供「一键运行游戏」按钮。")
+                .font(.footnote)
+                .foregroundStyle(.orange)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
@@ -148,6 +220,9 @@ struct RuntimeSelfCheckView: View {
             }
             if let inputDetail = capability.inputDetail {
                 Text("输入证据：\(inputDetail)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let jniDetail = capability.jniDetail {
+                Text("JNI 证据：\(jniDetail)").font(.caption).foregroundStyle(.secondary)
             }
             if let probedAt = capability.probedAt {
                 Text("探测时间：\(formattedDate(probedAt))").font(.caption).foregroundStyle(.secondary)
@@ -207,11 +282,34 @@ struct RuntimeSelfCheckView: View {
 
     // MARK: - 动作
 
-    /// 统一重新探测：能力快照、JIT 明细与输入管线统计。
+    private var defaultLibjvmPath: String {
+        return JreAssetCatalog.deploymentPlan(for: JreAssetCatalog.defaultAsset)
+            .keyDylibURLs.first?.path ?? "未知"
+    }
+
+    /// 统一重新探测：能力快照、JIT 明细、输入管线统计与 JNI 静态链路。
     private func reloadAll() {
-        capability = RuntimeBridge().capability()
+        runJniChainProbe()
+        capability = RuntimeBridge.shared.capability()
         jitReport = JitManager.shared.probeDetailed()
         inputSnapshot = InputBridge.shared.snapshot()
+    }
+
+    /// JNI 静态链路探测：不 dlopen、不创建 JVM，绝不宣称真机已验证。
+    private func runJniChainProbe() {
+        let result = RuntimeBridge.shared.probeJniChain()
+        jniResult = result
+        capability = RuntimeBridge.shared.capability()
+        Logging.structured("JNI 静态链路探测", fields: result.logFields())
+    }
+
+    /// 真实 JNI 字节码自检（须真机侧载 + 已部署 JRE；异步执行不阻塞主线程）。
+    private func runJniBytecodeSelfCheck() {
+        let request = RuntimeBridge.shared.defaultJniSelfCheckRequest()
+        RuntimeBridge.shared.runJniSelfCheck(request: request) { result in
+            self.jniResult = result
+            self.capability = RuntimeBridge.shared.capability()
+        }
     }
 
     /// 输入管线自检：注册临时闭包监听 → 发送事件 → 注销 → 显示分发计数（未注入游戏）。
@@ -232,7 +330,7 @@ struct RuntimeSelfCheckView: View {
     private func verifyStart() {
         startResult = "正在调用 start()…"
         Task {
-            let result = await RuntimeBridge().start(command: [], environment: [:])
+            let result = await RuntimeBridge.shared.start(command: [], environment: [:])
             await MainActor.run {
                 switch result {
                 case .success:

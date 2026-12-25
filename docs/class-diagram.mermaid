@@ -1,0 +1,248 @@
+classDiagram
+direction LR
+
+%% ===== JNI ABI 层（新增，纯原创）=====
+class JniAbi {
+  <<utility>>
+  +Int32 jniVersion1_8 = 0x00010008
+  +UInt8 jniTrue = 1
+  +UInt8 jniFalse = 0
+  +Int32 jniOK = 0
+  +String createJavaVMSymbol = "JNI_CreateJavaVM"
+  +String[] iosDebuggerPreconditions
+  +Bool validateStructLayout() Bool
+  +JniCreateJavaVM? resolveCreateJavaVM(UnsafeMutableRawPointer) JniCreateJavaVM?
+  +String? lastDlError() String?
+}
+class JniVMOption {
+  +UnsafeMutablePointer~CChar~? optionString
+  +UnsafeMutableRawPointer? extraInfo
+}
+class JniVMInitArgs {
+  +Int32 version
+  +Int32 nOptions
+  +UnsafeMutablePointer~JniVMOption~? options
+  +UInt8 ignoreUnrecognized
+}
+class JniCreateJavaVM {
+  <<typealias>>
+  +@convention(c)(JavaVM**, void**, void*) -> jint
+}
+class JniNativeSlot {
+  <<enumeration>>
+  +Int32 getVersion = 4
+  +Int32 findClass = 6
+  +Int32 exceptionOccurred = 15
+  +Int32 exceptionDescribe = 16
+  +Int32 exceptionClear = 17
+  +Int32 deleteLocalRef = 23
+  +Int32 getMethodID = 33
+  +Int32 callVoidMethodA = 63
+  +Int32 getStaticMethodID = 113
+  +Int32 callStaticObjectMethodA = 116
+  +Int32 callStaticVoidMethodA = 143
+  +Int32 getStaticFieldID = 144
+  +Int32 getStaticObjectField = 145
+  +Int32 newStringUTF = 167
+  +Int32 getStringUTFChars = 169
+  +Int32 releaseStringUTFChars = 170
+}
+class JniInvokeSlot {
+  <<enumeration>>
+  +Int32 destroyJavaVM = 3
+  +Int32 attachCurrentThread = 4
+  +Int32 detachCurrentThread = 5
+  +Int32 getEnv = 6
+  +Int32 attachCurrentThreadAsDaemon = 7
+}
+class JniSymbolTable {
+  -UnsafeMutableRawPointer handle
+  -JniCreateJavaVM createJavaVM
+  -UnsafeMutableRawPointer? envTablePtr
+  -UnsafeMutableRawPointer? vmTablePtr
+  -Bool vmCreated
+  +static open(libjvmPath) Result~JniSymbolTable, JniLaunchError~
+  +getVersion() Int32?
+  +findClass(name) UnsafeMutableRawPointer?
+  +getStaticMethodID(cls, name, sig) UnsafeMutableRawPointer?
+  +getStaticFieldID(cls, name, sig) UnsafeMutableRawPointer?
+  +getStaticObjectField(cls, field) UnsafeMutableRawPointer?
+  +getMethodID(cls, name, sig) UnsafeMutableRawPointer?
+  +newStringUTF(text) UnsafeMutableRawPointer?
+  +callStaticObjectMethodA(cls, mid, args) UnsafeMutableRawPointer?
+  +callStaticVoidMethodA(cls, mid, args) Void
+  +callVoidMethodA(obj, mid, args) Void
+  +getStringUTFChars(str) UnsafePointer~CChar~?
+  +releaseStringUTFChars(str, chars) Void
+  +hasPendingException() Bool
+  +clearException() Void
+  +deleteLocalRef(obj) Void
+  +destroyJavaVM() Int32
+  +closeWithoutVM() Void
+  -slotFunction(slot) UnsafeMutableRawPointer?
+}
+
+%% ===== 启动结果 / 错误模型（新增）=====
+class JniSelfCheckMode {
+  <<enumeration>>
+  +bootstrapVersionAndHello
+  +customMainClass(className, classpath)
+}
+class JniLaunchRequest {
+  +JreDeploymentPlan deploymentPlan
+  +[String] jvmArguments
+  +JniSelfCheckMode mode
+  +String helloMessage
+  +Bool verifyArchiveSHA256
+}
+class JniLaunchTraceStep {
+  +String stage
+  +Bool succeeded
+  +String? detail
+}
+class JniLaunchResult {
+  +JniLaunchOutcome outcome
+  +String? javaVersion
+  +String? helloOutput
+  +String? dlopenTargetPath
+  +Bool jniSymbolResolved
+  +Int argumentCount
+  +[String] iosDebuggerPreconditions
+  +[JniLaunchTraceStep] trace
+  +JniLaunchError? error
+  +Date? verifiedAt
+  +String summary() String
+}
+class JniLaunchOutcome {
+  <<enumeration>>
+  +succeeded
+  +failed
+}
+class JniLaunchError {
+  <<enumeration>>
+  +jreNotDeployed([String])
+  +archiveVerificationFailed(String)
+  +dlopenFailed(String, String)
+  +symbolNotFound(String)
+  +invalidAbiLayout(String)
+  +createVMFailed(Int32)
+  +findClassFailed(String)
+  +methodOrFieldNotFound(String)
+  +jniException(String)
+  +destroyVMFailed(Int32)
+  +multipleVMNotSupported
+  +customClassRequiresDevice(String)
+  +String reason
+}
+class JvmLauncher {
+  -Bool creationAttempted
+  +static shared JvmLauncher
+  +probeChain(plan, arguments) JniLaunchResult
+  +runSelfCheck(request) JniLaunchResult
+  -verifyDeployment(request) Result~Void, JniLaunchError~
+  -assembleInitArgs(arguments) Result~[JniVMOption], JniLaunchError~
+  -executeBootstrapProbe(table, message) Result~ProbeOutput, JniLaunchError~
+  -cleanup(table) Void
+}
+class ProbeOutput {
+  +String javaVersion
+  +String helloOutput
+}
+
+%% ===== 能力模型（修改）=====
+class JniChainStatus {
+  <<enumeration>>
+  +notImplemented
+  +codeReadyUnverified
+  +failedOnDevice(String)
+  +verifiedOnDevice
+}
+class RuntimeCapability {
+  +Bool jit
+  +Bool graphics
+  +Bool input
+  +Bool relay
+  +Bool jvmIntegrated
+  +Bool gameplaySubsystemsReady = false
+  +JniChainStatus jniChainStatus
+  +String? jitDetail
+  +String? graphicsDetail
+  +String? inputDetail
+  +String? jniDetail
+  +Date? probedAt
+  +static launcherOnly RuntimeCapability
+  +isLauncherOnly() Bool
+  +isGameRuntimeReady() Bool
+  +summary() String
+}
+
+%% ===== 桥接层（修改）=====
+class RuntimeUnavailability {
+  <<enumeration>>
+  +notIntegrated
+  +jitUnavailable
+  +graphicsUnsupported
+  +inputBridgePending
+  +jvmNotIntegrated
+  +String reason
+}
+class RuntimeBridging {
+  <<protocol>>
+  +start(command, environment) async Result~Void, FclError~
+  +stop() async
+  +status() RuntimeStatus
+  +capability() RuntimeCapability
+}
+class RuntimeBridge {
+  +currentStatus RuntimeStatus
+  +lastVerifiedJniResult JniLaunchResult?
+  +start(command, environment) async Result~Void, FclError~
+  +stop() async
+  +status() RuntimeStatus
+  +capability() RuntimeCapability
+  +probeJniChain() JniLaunchResult
+  +runJniSelfCheck(request) JniLaunchResult
+  -buildSnapshot() RuntimeCapability
+}
+
+%% ===== 自检 UI（修改）=====
+class RuntimeSelfCheckView {
+  <<View>>
+  -JniLaunchResult jniResult
+  +reloadAll() Void
+  +runJniChainProbe() Void
+  -jniChainCard some View
+}
+
+%% ===== 关系 =====
+JniAbi <.. JniVMOption : 布局断言引用
+JniAbi <.. JniVMInitArgs : 布局断言引用
+JniAbi <.. JniCreateJavaVM : dlsym 解析
+JniAbi <.. JniNativeSlot : 槽位常量
+JniAbi <.. JniInvokeSlot : 槽位常量
+JniSymbolTable --> JniAbi : 常量与符号解析
+JniSymbolTable --> JniNativeSlot : 读 Env 函数表
+JniSymbolTable --> JniInvokeSlot : 读 VM 函数表
+
+JvmLauncher ..> JniVMInitArgs : 组装
+JvmLauncher ..> JniVMOption : 组装
+JvmLauncher ..> JniSymbolTable : open / probe / cleanup
+JvmLauncher ..> JniLaunchRequest : 输入
+JvmLauncher ..> JniLaunchResult : 产出
+JvmLauncher ..> JniLaunchError : 失败返回
+JvmLauncher ..> ProbeOutput : 自检输出
+JvmLaunchRequest *-- JreDeploymentPlan : 持有
+JvmLaunchRequest *-- JniSelfCheckMode : 持有
+JniLaunchResult *-- JniLaunchOutcome : 持有
+JniLaunchResult *-- JniLaunchError : 可选
+JniLaunchResult *-- JniLaunchTraceStep : 追踪数组
+
+RuntimeBridging <|.. RuntimeBridge : 实现
+RuntimeBridge *-- RuntimeCapability : 产出快照
+RuntimeBridge ..> JvmLauncher : probeChain / runSelfCheck
+RuntimeBridge ..> RuntimeUnavailability : 失败原因
+RuntimeBridge ..> FclError : start() 返回失败
+RuntimeCapability *-- JniChainStatus : 状态枚举
+RuntimeBridge ..> JreAssetCatalog : deploymentPlan(for:)
+RuntimeSelfCheckView --> RuntimeBridge : probeJniChain / runJniSelfCheck
+RuntimeSelfCheckView --> JvmLauncher : 展示 JniLaunchResult
