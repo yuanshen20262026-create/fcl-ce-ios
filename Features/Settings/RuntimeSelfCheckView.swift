@@ -13,8 +13,8 @@ struct RuntimeSelfCheckView: View {
     @State private var startResult: String = "未调用 start()（游戏运行时未集成）"
     @State private var jniResult: JniLaunchResult = JniLaunchResult(
         outcome: .failed,
-        error: .deviceVerificationRequired("尚未执行链路探测"),
-        iosDebuggerPreconditions: JniAbi.iosDebuggerPreconditions
+        iosDebuggerPreconditions: JniAbi.iosDebuggerPreconditions,
+        error: .deviceVerificationRequired("尚未执行链路探测")
     )
 
     var body: some View {
@@ -182,7 +182,7 @@ struct RuntimeSelfCheckView: View {
                 ForEach(Array(jniResult.trace.enumerated()), id: \.offset) { _, step in
                     Text("\(step.succeeded ? "✓" : "✗") \(step.stage)\(step.detail.map { "：\($0)" } ?? "")")
                         .font(.caption)
-                        .foregroundStyle(step.succeeded ? .secondary : .orange)
+                        .foregroundStyle(step.succeeded ? Color.secondary : Color.orange)
                 }
             }
 
