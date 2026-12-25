@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 运行时自检视图（M2）：
-/// 直观展示「真实 Metal 纯色帧 + 真实 JIT 探测结论 + 能力快照 + 输入事件分发」，
+/// 运行时自检视图（M2 + M3 前置）：
+/// 直观展示「真实 Metal 纯色帧 + 真实 JIT 探测结论 + JRE 运行时资产清单 + 能力快照 + 输入事件分发」，
 /// 顶部与底部均明确「游戏运行时未集成、start() 仍失败、不代表游戏可玩」。
 /// 复用 `GameSurfaceHostingView` / `MetalSurfaceTelemetry`，不另造渲染通道。
 struct RuntimeSelfCheckView: View {
@@ -18,6 +18,7 @@ struct RuntimeSelfCheckView: View {
                 honestyBanner
                 metalCard
                 jitCard
+                jreAssetCard
                 capabilityCard
                 inputCard
                 startCard
@@ -38,7 +39,7 @@ struct RuntimeSelfCheckView: View {
             Label("游戏运行时未集成", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("M2 仅验证底层能力：Metal 纯色帧、JIT 真实探测与输入事件分发。start() 仍失败、status() 恒为 .notIntegrated，不代表游戏可玩。")
+            Text("M2 / M3 前置仅验证底层能力并规划 JRE 资产清单与 JVM 参数：Metal 纯色帧、JIT 真实探测、输入事件分发、资产元数据与 SHA-256 校验能力。start() 仍失败、status() 恒为 .notIntegrated，不代表游戏可玩。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -90,6 +91,40 @@ struct RuntimeSelfCheckView: View {
             Text(JitManager.shared.guidance(for: jitReport.capability))
                 .font(.caption)
                 .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var jreAssetCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("JRE 运行时资产（M3 前置清单）", systemImage: "archivebox")
+                .font(.headline)
+            ForEach(JreAssetCatalog.all) { asset in
+                let plan = JreAssetCatalog.deploymentPlan(for: asset)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(asset.version) · \(asset.fileName)")
+                        .font(.subheadline.bold())
+                    Group {
+                        Text("字节数：\(asset.formattedByteCount)")
+                        Text("SHA-256 前 16 位：\(asset.shortSHA256)")
+                        Text("架构：\(asset.architecture) · 解释器：\(asset.interpreter.displayName)（requiresJIT=\(asset.interpreter.requiresJIT)）")
+                        Text("部署目标：\(plan.runtimeRoot.path)")
+                        Text("关键 dylib：\(asset.keyDylibRelativePaths.count) 项")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            }
+            Text("资产未随包；需真机侧载环境下载校验后 dlopen；JVM 拉起 / 显示桥 / 图形转译 / 输入注入属 M3–M5，尚未集成。")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+            Text("Half-JIT 资产的官方 SHA-256 未探明，清单留空，禁止臆造或静默通过校验。本页仅展示清单与路径规划，不提供「一键下载并运行」入口。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()

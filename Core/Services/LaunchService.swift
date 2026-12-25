@@ -10,22 +10,82 @@ final class LaunchService {
         case jitGuidanceRequired(String)
     }
 
-    /// 构造 Java 启动参数（骨架）。
-    /// Batch E 收口：补全 classpath / 主类 / 认证参数的占位键；
-    /// 真正的 classpath 展开与主类确定依赖运行时 JRE，标注为需真机 spike。
+    /// 沙盒原生库目录：与 Paths 各资源目录同级，不改动 Paths.swift。
+    private static let nativesDirectory: URL = Paths.applicationSupportRoot
+        .appendingPathComponent("natives", isDirectory: true)
+
+    /// 构造 Java 启动参数（M3 前置：真实 JVM 系统属性确定性拼装，仍不启动任何进程）。
+    /// classpath / 主类 / 认证参数依赖真机 JRE 与版本依赖闭包，属 TODO(runtime spike)，不得伪造已就绪。
     func buildCommand(profile: LauncherProfile, options: LaunchOptions, accessToken: String) -> [String] {
+        return Self.assembleJvmArguments(
+            profile: profile,
+            options: options,
+            accessToken: accessToken,
+            userHome: Paths.applicationSupportRoot,
+            gameDirectory: profile.runDirectory,
+            nativesDirectory: Self.nativesDirectory
+        )
+    }
+
+    // MARK: - 纯函数拼装规则（顺序确定、无副作用、可单测）
+
+    /// 确定性拼装入口。固定顺序：
+    /// 1) `extraJvmArguments`；2) 堆上下限；3) 沙盒系统属性；4) `-Dfclce.*` 诊断属性。
+    /// 显式传入全部路径，便于单元测试固定期望输出，不依赖 FileManager 实时状态。
+    static func assembleJvmArguments(
+        profile: LauncherProfile,
+        options: LaunchOptions,
+        accessToken: String,
+        userHome: URL,
+        gameDirectory: URL,
+        nativesDirectory: URL
+    ) -> [String] {
         var parts: [String] = []
         parts.append(contentsOf: options.extraJvmArguments)
-        parts.append("-Xms\(options.heapMinimumMB)m")
-        parts.append("-Xmx\(options.heapMaximumMB)m")
-        parts.append("-Dfclce.profile=\(profile.identifier)")
-        parts.append("-Dfclce.renderer=\(options.renderer.rawValue)")
-        parts.append("-Dfclce.gameDir=\(options.gameDirectoryName)")
+        parts.append(contentsOf: heapArguments(minimumMB: options.heapMinimumMB, maximumMB: options.heapMaximumMB))
+        parts.append(contentsOf: sandboxPropertyArguments(
+            userHome: userHome,
+            gameDirectory: gameDirectory,
+            nativesDirectory: nativesDirectory
+        ))
+        parts.append(contentsOf: diagnosticArguments(profile: profile, options: options, accessToken: accessToken))
+        // TODO(runtime spike): 依版本依赖闭包展开 -cp 并追加主类；
+        // 认证参数（--username/--token/uuid）需与所选 JRE 启动约定对齐后确定。
+        return parts
+    }
+
+    /// 堆内存参数，顺序固定为 -Xms 后 -Xmx。
+    static func heapArguments(minimumMB: Int, maximumMB: Int) -> [String] {
+        return ["-Xms\(minimumMB)m", "-Xmx\(maximumMB)m"]
+    }
+
+    /// 沙盒系统属性：用户主目录、工作目录、原生库搜索路径，顺序固定。
+    static func sandboxPropertyArguments(
+        userHome: URL,
+        gameDirectory: URL,
+        nativesDirectory: URL
+    ) -> [String] {
+        return [
+            "-Duser.home=\(userHome.path)",
+            "-Duser.dir=\(gameDirectory.path)",
+            "-Djava.library.path=\(nativesDirectory.path)"
+        ]
+    }
+
+    /// 诊断属性（保留既有键名与顺序）；仅标记是否持有令牌，绝不写入令牌明文。
+    static func diagnosticArguments(
+        profile: LauncherProfile,
+        options: LaunchOptions,
+        accessToken: String
+    ) -> [String] {
+        var parts: [String] = [
+            "-Dfclce.profile=\(profile.identifier)",
+            "-Dfclce.renderer=\(options.renderer.rawValue)",
+            "-Dfclce.gameDir=\(options.gameDirectoryName)"
+        ]
         if !accessToken.isEmpty {
             parts.append("-Dfclce.hasToken=1")
         }
-        // TODO(runtime spike): 依版本依赖闭包展开 -cp 并追加主类；
-        // 认证参数（--username/--token/uuid）需与所选 JRE 启动约定对齐后确定。
         parts.append("-Dfclce.version=\(profile.minecraftVersion)")
         parts.append("-Dfclce.authMode=\(accessToken.isEmpty ? "offline" : "online")")
         return parts
