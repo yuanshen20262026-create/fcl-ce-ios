@@ -684,7 +684,8 @@ final class JvmLauncher {
                     detail: "\(JniAbi.describe(code: status))；ignoreUnrecognized=JNI_FALSE，参数数 \(options.count)"
                 ))
 
-                guard let version = table.getVersion(), version == JniAbi.jniVersion1_8 else {
+                let version = table.getVersion()
+                guard version == JniAbi.jniVersion1_8 else {
                     let actual = version.map { String(format: "0x%08x", $0) } ?? "nil"
                     builder.trace.append(JniLaunchTraceStep(
                         stage: "GetVersion ABI 自证门控",
@@ -888,26 +889,26 @@ final class JvmLauncher {
 
     /// `jobject` → LP64 `jvalue`（8 字节联合）。
     private func jvalueBits(from reference: UnsafeMutableRawPointer?) -> UInt64 {
-        return UInt64(bitPattern: Int(bitPattern: reference))
+        return UInt64(UInt(bitPattern: reference))
     }
 }
 
 // MARK: - 结果累加器（保证所有路径的 trace / 结论一致）
 
 private final class ResultBuilder {
-    var outcome: JniLaunchOutcome = .failed(.deviceVerificationRequired("尚未开始"))
+    var outcome: JniLaunchOutcome = .failed
     var javaVersion: String? = nil
     var helloOutput: String? = nil
     var dlopenTargetPath: String? = nil
     var jniSymbolResolved: Bool = false
     var argumentCount: Int = 0
     var trace: [JniLaunchTraceStep] = []
-    var error: JniLaunchError? = nil
+    var error: JniLaunchError? = .deviceVerificationRequired("尚未开始")
     var verifiedAt: Date? = nil
 
     @discardableResult
     func fail(_ error: JniLaunchError) -> JniLaunchResult {
-        self.outcome = .failed(error)
+        self.outcome = .failed
         self.error = error
         self.verifiedAt = nil
         trace.append(JniLaunchTraceStep(stage: "结论", succeeded: false, detail: error.reason))

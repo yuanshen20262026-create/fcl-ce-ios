@@ -12,7 +12,8 @@ struct RuntimeSelfCheckView: View {
     @State private var inputTestResult: String = "尚未发送测试事件"
     @State private var startResult: String = "未调用 start()（游戏运行时未集成）"
     @State private var jniResult: JniLaunchResult = JniLaunchResult(
-        outcome: .failed(.deviceVerificationRequired("尚未执行链路探测")),
+        outcome: .failed,
+        error: .deviceVerificationRequired("尚未执行链路探测"),
         iosDebuggerPreconditions: JniAbi.iosDebuggerPreconditions
     )
 
@@ -178,8 +179,7 @@ struct RuntimeSelfCheckView: View {
 
             if !jniResult.trace.isEmpty {
                 Text("执行追踪：").font(.caption.bold())
-                ForEach(jniResult.trace.indices, id: \.self) { index in
-                    let step = jniResult.trace[index]
+                ForEach(Array(jniResult.trace.enumerated()), id: \.offset) { _, step in
                     Text("\(step.succeeded ? "✓" : "✗") \(step.stage)\(step.detail.map { "：\($0)" } ?? "")")
                         .font(.caption)
                         .foregroundStyle(step.succeeded ? .secondary : .orange)
