@@ -757,7 +757,7 @@ enum PortingSelfCheck {
             "迁移后 \(migratedNodes.count) 个节点"
         )
 
-        // 12.3 红石隧道控制层（启动参数 / 校验 / 诚实降级）
+        // 12.3 红石隧道控制层（启动参数 / 校验 / 状态语义）
         let expectedArgs = ["-t", "hongshi.site:4396", "-p", "25565", "--game-host", "127.0.0.1"]
         let launchArgs = HongshiTunnelService.launchArguments(node: "hongshi.site:4396", port: 25565)
         check(
@@ -789,20 +789,152 @@ enum PortingSelfCheck {
             readyOK = readyNode == "hongshi.site:4396" && readyPort == 25565
         }
         check("红石启动校验：合法节点 + 端口通过并归一化地址", readyOK, "ready")
-        let unsupportedOutcome = HongshiTunnelService.startOutcome(node: sampleNode, portText: "25565")
+        let idleTunnelState = HongshiTunnelState.idle
+        let startingTunnelState = HongshiTunnelState.starting
+        let runningTunnelState = HongshiTunnelState.running(address: "hongshi.site:25599")
+        let failedTunnelState = HongshiTunnelState.failed(reason: "节点超时")
         check(
-            "红石启动结果：校验通过后进入未集成失败态（不伪造运行）",
-            unsupportedOutcome.state == .unsupported(reason: HongshiTunnelService.unsupportedReason)
-                && unsupportedOutcome.arguments == expectedArgs,
-            unsupportedOutcome.state.summary
+            "红石状态语义：starting/running 为活动态，failed 为失败态，公网地址入状态行",
+            !idleTunnelState.isActive && startingTunnelState.isActive && runningTunnelState.isActive
+                && !runningTunnelState.isBlocking && failedTunnelState.isBlocking && !failedTunnelState.isActive
+                && runningTunnelState.summary.contains("hongshi.site:25599"),
+            runningTunnelState.summary
         )
-        let failedOutcome = HongshiTunnelService.startOutcome(node: sampleNode, portText: "abc")
-        var failedIsFailed = false
-        if case .failed = failedOutcome.state { failedIsFailed = true }
+
+        // 12.3.1 红石主机侧线协议（纯函数断言）
+        let controlJSON = "{\"event\":\"create_tunnel\",\"mode\":\"frp:tcp\"}"
+        let controlFrame = HongshiWireProtocol.encodeControlMessage(controlJSON)
         check(
-            "红石启动结果：校验失败进入 failed 且无启动参数",
-            failedIsFailed && failedOutcome.arguments.isEmpty,
-            failedOutcome.state.summary
+            "红石线协议：控制消息 = UTF-8 JSON + 0x00 终止符",
+            controlFrame.last == 0x00
+                && String(data: Data(controlFrame.dropLast()), encoding: .utf8) == controlJSON,
+            "\(controlFrame.count) 字节"
+        )
+        let jsonA = "{\"event\":\"heartbeat\"}"
+        let jsonB = "{\"event\":\"unknown\"}"
+        let frameA = HongshiWireProtocol.encodeControlMessage(jsonA)
+        let frameB = HongshiWireProtocol.encodeControlMessage(jsonB)
+        var stickyParser = HongshiFrameParser()
+        let stickyFrames = stickyParser.append(frameA + frameB)
+        check(
+            "红石分帧器：一次收到粘包两帧可按 0x00 拆出",
+            stickyFrames.count == 2
+                && stickyFrames[0] == Data(frameA.dropLast())
+                && stickyFrames[1] == Data(frameB.dropLast())
+                && stickyParser.bufferedByteCount == 0,
+            "\(stickyFrames.count) 帧"
+        )
+        var splitParser = HongshiFrameParser()
+        let splitFirst = splitParser.append(Data(frameA.prefix(5)))
+        let splitSecond = splitParser.append(Data(frameA.dropFirst(5)) + frameB + Data([0x00]))
+        check(
+            "红石分帧器：拆包重装并跳过连续空帧",
+            splitFirst.isEmpty
+                && splitSecond.count == 2
+                && splitSecond[0] == Data(frameA.dropLast())
+                && splitSecond[1] == Data(frameB.dropLast())
+                && splitParser.bufferedByteCount == 0,
+            "首段 \(splitFirst.count) 帧 / 次段 \(splitSecond.count) 帧"
+        )
+        let okTunnelJSON = Data("{\"state\":200,\"port\":25599,\"uuid\":\"11111111-1111-1111-1111-111111111111\"}".utf8)
+        switch HongshiWireProtocol.parseTunnelResponse(okTunnelJSON) {
+        case .success(let response):
+            check(
+                "create_tunnel 响应解析：state=200 提取 port/uuid",
+                response.state == 200 && response.port == 25599
+                    && response.uuid == "11111111-1111-1111-1111-111111111111"
+                    && response.isAccepted,
+                "\(response.port ?? -1) / \(response.uuid ?? "nil")"
+            )
+        case .failure(let error):
+            check("create_tunnel 响应解析：state=200 提取 port/uuid", false, "\(error)")
+        }
+        switch HongshiWireProtocol.parseTunnelResponse(Data("{\"state\":403,\"error\":\"quota\"}".utf8)) {
+        case .success(let response):
+            check(
+                "create_tunnel 响应解析：state!=200 视为拒绝并保留错误信息",
+                response.state == 403 && response.port == nil && response.uuid == nil
+                    && !response.isAccepted && response.errorMessage == "quota",
+                "state=\(response.state)"
+            )
+        case .failure(let error):
+            check("create_tunnel 响应解析：state!=200 视为拒绝并保留错误信息", false, "\(error)")
+        }
+        func isMissingField(_ result: Result<HongshiTunnelResponse, HongshiWireError>, _ field: String) -> Bool {
+            if case .failure(let error) = result, error == .missingField(field) { return true }
+            return false
+        }
+        let missingPortResult = HongshiWireProtocol.parseTunnelResponse(Data("{\"state\":200,\"uuid\":\"u-1\"}".utf8))
+        let missingUUIDResult = HongshiWireProtocol.parseTunnelResponse(Data("{\"state\":200,\"port\":25599}".utf8))
+        check(
+            "create_tunnel 响应解析：缺 port/uuid 返回明确缺字段错误",
+            isMissingField(missingPortResult, "port") && isMissingField(missingUUIDResult, "uuid"),
+            "缺字段"
+        )
+        var invalidJSONRejected = false
+        if case .failure(let error) = HongshiWireProtocol.parseTunnelResponse(Data("not-json".utf8)),
+           error == .invalidJSON {
+            invalidJSONRejected = true
+        }
+        check("create_tunnel 响应解析：非法 JSON 明确失败", invalidJSONRejected, "invalidJSON")
+        let joinerEvent = HongshiWireProtocol.parseControlEvent(
+            Data("{\"event\":\"new_joiner\",\"join_id\":\"join-1\",\"address\":\"198.51.100.7:45678\"}".utf8)
+        )
+        check(
+            "控制事件解析：new_joiner 提取 join_id 与 address",
+            joinerEvent == .newJoiner(joinId: "join-1", address: "198.51.100.7:45678"),
+            "new_joiner"
+        )
+        let heartbeatEvent = HongshiWireProtocol.parseControlEvent(Data("{\"event\":\"heartbeat\"}".utf8))
+        let unknownEvent = HongshiWireProtocol.parseControlEvent(Data("{\"event\":\"something_else\"}".utf8))
+        check(
+            "控制事件解析：heartbeat、未知事件与非法 JSON 归为忽略态",
+            heartbeatEvent == .heartbeat
+                && unknownEvent == .unknown(event: "something_else")
+                && HongshiWireProtocol.parseControlEvent(Data("not-json".utf8)) == .unknown(event: nil),
+            "heartbeat/unknown"
+        )
+        check(
+            "数据握手行：\"<uuid> <join_id>\\n\"",
+            HongshiWireProtocol.dataHandshake(uuid: "u-1", joinId: "j-2") == Data("u-1 j-2\n".utf8),
+            "dataHandshake"
+        )
+        check(
+            "数据管道应答：仅 200（可带 CRLF）为成功，其它应答拒绝",
+            HongshiWireProtocol.parsePipeReply(line: "200\r\n")
+                && HongshiWireProtocol.parsePipeReply(line: "200\n")
+                && !HongshiWireProtocol.parsePipeReply(line: "201\r\n")
+                && !HongshiWireProtocol.parsePipeReply(line: ""),
+            "200/201"
+        )
+        let httpProbes = [
+            "GET / HTTP/1.1", "POST /x", "HEAD /", "PUT /a", "DELETE /", "OPTIONS *",
+            "CONNECT host:443", "TRACE /", "PATCH /", "HTTP/1.1 200", "PRI * HTTP/2.0"
+        ]
+        let tlsClientHello = Data([0x16, 0x03, 0x01, 0x00, 0x50])
+        check(
+            "扫描探测识别：HTTP 方法/协议前缀与 TLS ClientHello 0x16 0x03 均判为探测",
+            httpProbes.allSatisfy { HongshiWireProtocol.looksLikeScanProbe(Data($0.utf8)) }
+                && HongshiWireProtocol.looksLikeScanProbe(tlsClientHello),
+            "\(httpProbes.count + 1) 类探测"
+        )
+        let normalFirstChunk = Data([0x10, 0x00, 0x04, 0x47, 0x45, 0x54, 0x20, 0x00])
+        check(
+            "扫描探测识别：正常首包含 0x00 不误判，空数据不判探测",
+            !HongshiWireProtocol.looksLikeScanProbe(normalFirstChunk)
+                && !HongshiWireProtocol.looksLikeScanProbe(Data())
+                && !HongshiWireProtocol.looksLikeScanProbe(Data("SGET ".utf8)),
+            "正常首包/空包"
+        )
+        let createdLog = HongshiWireProtocol.formatTunnelCreatedLog(
+            endpoint: "hongshi.site",
+            port: 25599,
+            uuid: "11111111-1111-1111-1111-111111111111"
+        )
+        check(
+            "隧道建立日志包含公网地址与 uuid",
+            createdLog.contains("hongshi.site:25599") && createdLog.contains("11111111-1111-1111-1111-111111111111"),
+            createdLog
         )
 
         // 12.4 公网地址解析 + 失败诊断（对齐安卓 parseEndpoint / isLocal / diagnoseFailure）
@@ -886,6 +1018,39 @@ enum PortingSelfCheck {
             longDiagnosis == "隧道连接失败：" + String(repeating: "x", count: 80) + "…",
             longDiagnosis
         )
+        // v0.3.3.1 协议失败人话规则（先于通用 7 条规则判断）
+        let protoRejected = HongshiDiagnostics.diagnoseFailure(log: "create_tunnel rejected: 403 quota")
+        check(
+            "失败诊断（协议）：create_tunnel rejected 给节点/中继提示",
+            protoRejected.contains("拒绝创建隧道") && protoRejected.contains("create_tunnel rejected"),
+            protoRejected
+        )
+        let malformedResponse = HongshiDiagnostics.diagnoseFailure(
+            log: "malformed create_tunnel response: missing field uuid"
+        )
+        check(
+            "失败诊断（协议）：malformed create_tunnel response 提示响应不完整",
+            malformedResponse.contains("不完整") && malformedResponse.contains("malformed create_tunnel response"),
+            malformedResponse
+        )
+        let pipeRefused = HongshiDiagnostics.diagnoseFailure(log: "relay refused the data pipe j-1: reply=403")
+        check(
+            "失败诊断（协议）：relay refused the data pipe 先于通用 refused 规则",
+            pipeRefused.contains("拒绝建立数据通道") && !pipeRefused.contains("节点拒绝连接"),
+            pipeRefused
+        )
+        let handshakeFailed = HongshiDiagnostics.diagnoseFailure(log: "data handshake failed for j-1: EOF")
+        check(
+            "失败诊断（协议）：data handshake failed 提示握手失败",
+            handshakeFailed.contains("握手失败") && handshakeFailed.contains("data handshake failed"),
+            handshakeFailed
+        )
+        let controlClosed = HongshiDiagnostics.diagnoseFailure(log: "control connection closed: EOF")
+        check(
+            "失败诊断（协议）：control connection closed 提示控制连接断开",
+            controlClosed.contains("控制连接已断开") && controlClosed.contains("control connection closed"),
+            controlClosed
+        )
 
         // 12.5 本地端口探测候选（对齐安卓 detectOpenGamePorts）
         let candidates = LocalPortProbe.candidatePorts()
@@ -900,73 +1065,170 @@ enum PortingSelfCheck {
             "共 \(candidates.count) 个"
         )
 
-        // 12.6 陶瓦联机：邀请码格式 + 状态机 + 失败文案
+        // 12.6 陶瓦 iOS 特供邀请码（TerracottaRoomCode）+ 状态机 + 失败文案
+        func decodedAddress(_ raw: String) -> String? {
+            if case .success(let address) = TerracottaRoomCode.decode(raw) { return address }
+            return nil
+        }
+        func decodeError(_ raw: String) -> TerracottaCodeError? {
+            if case .failure(let error) = TerracottaRoomCode.decode(raw) { return error }
+            return nil
+        }
         check(
-            "陶瓦邀请码：去首尾空白",
-            TerracottaService.sanitizeRoomCode("  U/ABCD-1234  ") == "U/ABCD-1234",
-            "sanitize"
+            "房间码 CRC32 标准向量：123456789 == 0xCBF43926",
+            TerracottaRoomCode.crc32(Data("123456789".utf8)) == 0xCBF43926,
+            String(format: "0x%08X", TerracottaRoomCode.crc32(Data("123456789".utf8)))
+        )
+        let encodedRoom = TerracottaRoomCode.encode(endpoint: "relay.example.com:25599")
+        let roomPayload = TerracottaRoomCode.base64URLEncode(Data("relay.example.com:25599".utf8))
+        check(
+            "房间码编码：FCLI1-<base64url>-<4 位大写十六进制校验>",
+            encodedRoom != nil && encodedRoom!.hasPrefix("FCLI1-") && encodedRoom!.count > 10
+                && encodedRoom!.suffix(5) == "-" + TerracottaRoomCode.checksum(payload: roomPayload),
+            encodedRoom ?? "nil"
+        )
+        if let encodedRoom = encodedRoom {
+            check(
+                "房间码往返：解码还原规范化的 host:port",
+                decodedAddress(encodedRoom) == "relay.example.com:25599",
+                encodedRoom
+            )
+            var tampered = encodedRoom
+            let lastChar = tampered.removeLast()
+            tampered.append(lastChar == "0" ? "1" : "0")
+            check(
+                "房间码篡改：校验不符返回 checksumMismatch",
+                decodeError(tampered) == .checksumMismatch,
+                tampered
+            )
+        } else {
+            check("房间码往返：解码还原规范化的 host:port", false, "编码失败")
+            check("房间码篡改：校验不符返回 checksumMismatch", false, "编码失败")
+        }
+        let dashedEndpoint = "relay>.test:4396"
+        let dashedPayload = TerracottaRoomCode.base64URLEncode(Data(dashedEndpoint.utf8))
+        check(
+            "房间码 base64url 含 '-' 时按最后一个 '-' 切分仍可往返",
+            dashedPayload.contains("-")
+                && TerracottaRoomCode.encode(endpoint: dashedEndpoint).flatMap { decodedAddress($0) } == dashedEndpoint,
+            dashedPayload
         )
         check(
-            "陶瓦邀请码：空输入为 empty",
-            TerracottaService.validateRoomCodeFormat("   ") == .empty,
+            "房间码解码：直接粘贴 host:port 可接受并去首尾空白",
+            decodedAddress("  103.45.67.89:25599  ") == "103.45.67.89:25599",
+            "host:port"
+        )
+        check(
+            "房间码解码：空输入为 empty",
+            decodeError("   ") == .empty,
             "empty"
         )
         check(
-            "陶瓦邀请码：含空白/控制字符为 invalid",
-            TerracottaService.validateRoomCodeFormat("ABC DEF") == .invalid
-                && TerracottaService.validateRoomCodeFormat("ABC\nDEF") == .invalid,
-            "invalid"
+            "房间码解码：FCLI1 结构残缺/非法字符为 invalidFormat",
+            decodeError("FCLI1-abc") == .invalidFormat
+                && decodeError("FCLI1-@@@-0000") == .invalidFormat
+                && decodeError("完全不是地址") == .invalidFormat,
+            "invalidFormat"
         )
         check(
-            "陶瓦邀请码：超长 257 字符为 invalid",
-            TerracottaService.validateRoomCodeFormat(String(repeating: "A", count: 257)) == .invalid,
-            "257 字符"
+            "房间码解码：官方陶瓦邀请码（U/…）明确提示不互通",
+            decodeError("U/ABCD-EFGH-IJKL-MNOP") == .unsupportedOfficialCode
+                && TerracottaCodeError.unsupportedOfficialCode.message.contains("官方陶瓦邀请码")
+                && TerracottaCodeError.unsupportedOfficialCode.message.contains("无法接入"),
+            TerracottaCodeError.unsupportedOfficialCode.message
         )
         check(
-            "陶瓦邀请码：普通邀请码仅格式通过（不识别协议类型）",
-            TerracottaService.validateRoomCodeFormat("U/XXXX-XXXX-XXXX-XXXX") == .formatOk
-                && TerracottaRoomCodeCheck.formatOk.hint.contains("仅基本格式校验"),
-            "formatOk"
+            "房间码解码：其它含 / 的第三方邀请码同样判为不互通",
+            decodeError("PCL2CE/ABC/DEF") == .unsupportedOfficialCode,
+            "PCL2CE/"
         )
         check(
-            "陶瓦状态机：请求开房 → 扫描局域网世界",
-            TerracottaService.reduce(.waiting, event: .requestHost) == .hostScanning,
-            "hostScanning"
+            "房间码编码：非法 host / 端口 0 / 端口 65536 返回 nil",
+            TerracottaRoomCode.encode(endpoint: "bad host:1234") == nil
+                && TerracottaRoomCode.encode(endpoint: "host:0") == nil
+                && TerracottaRoomCode.encode(endpoint: "host:65536") == nil
+                && TerracottaRoomCode.encode(endpoint: ":25565") == nil,
+            "非法地址"
+        )
+        let badAddressPayload = TerracottaRoomCode.base64URLEncode(Data("host:99999".utf8))
+        let badAddressCode = "FCLI1-\(badAddressPayload)-\(TerracottaRoomCode.checksum(payload: badAddressPayload))"
+        check(
+            "房间码解码：校验通过但内嵌地址端口越界 → invalidAddress",
+            decodeError(badAddressCode) == .invalidAddress,
+            badAddressCode
+        )
+
+        // 12.6.1 陶瓦状态机（真实 host / guest 状态流转与复位）
+        check(
+            "陶瓦状态机：requestHost → hostScanning → startHosting → hostStarting",
+            TerracottaService.reduce(.waiting, event: .requestHost) == .hostScanning
+                && TerracottaService.reduce(.hostScanning, event: .startHosting) == .hostStarting,
+            "hostScanning → hostStarting"
         )
         check(
-            "陶瓦状态机：开始创建房间 → 未集成失败（不伪造 hostOK）",
-            TerracottaService.reduce(.hostScanning, event: .startHosting) == .exception(.unavailable),
-            "exception(unavailable)"
+            "陶瓦状态机：hostReady(code) → hostOK(code)",
+            TerracottaService.reduce(.hostStarting, event: .hostReady(code: "FCLI1-x-0000"))
+                == .hostOK(code: "FCLI1-x-0000"),
+            "hostOK"
         )
         check(
-            "陶瓦状态机：合法邀请码请求加入 → 准备加入",
-            TerracottaService.reduce(.waiting, event: .requestJoin("U/XXXX-XXXX-XXXX-XXXX")) == .guestStarting,
-            "guestStarting"
+            "陶瓦状态机：邀请码通过 → guestStarting → guestConnecting",
+            TerracottaService.reduce(.waiting, event: .joinAccepted) == .guestStarting
+                && TerracottaService.reduce(.guestStarting, event: .beginConnecting) == .guestConnecting,
+            "guestStarting → guestConnecting"
         )
         check(
-            "陶瓦状态机：非法/空邀请码请求加入保持原状态",
-            TerracottaService.reduce(.waiting, event: .requestJoin("")) == .waiting
-                && TerracottaService.reduce(.waiting, event: .requestJoin("A B")) == .waiting,
+            "陶瓦状态机：guestConnected(address) → guestOK(address)",
+            TerracottaService.reduce(.guestConnecting, event: .guestConnected(address: "relay.example.com:25599"))
+                == .guestOK(address: "relay.example.com:25599"),
+            "guestOK"
+        )
+        check(
+            "陶瓦状态机：fail(.relayFailed) → exception",
+            TerracottaService.reduce(.hostStarting, event: .fail(.relayFailed)) == .exception(.relayFailed),
+            "exception(.relayFailed)"
+        )
+        check(
+            "陶瓦状态机：backToWaiting 从 hostOK/guestOK/exception 复位 waiting",
+            TerracottaService.reduce(.hostOK(code: "FCLI1-x-0000"), event: .backToWaiting) == .waiting
+                && TerracottaService.reduce(.guestOK(address: "a:1"), event: .backToWaiting) == .waiting
+                && TerracottaService.reduce(.exception(.relayFailed), event: .backToWaiting) == .waiting,
             "waiting"
         )
         check(
-            "陶瓦状态机：开始加入 → 未集成失败（不伪造 guestOK）",
-            TerracottaService.reduce(.guestStarting, event: .startJoining("U/XXXX-XXXX-XXXX-XXXX")) == .exception(.unavailable),
-            "exception(unavailable)"
+            "陶瓦状态机：dismissException 仅异常态复位，其它状态保持",
+            TerracottaService.reduce(.exception(.invalidCode), event: .dismissException) == .waiting
+                && TerracottaService.reduce(.waiting, event: .dismissException) == .waiting
+                && TerracottaService.reduce(.hostOK(code: "c"), event: .dismissException) == .hostOK(code: "c"),
+            "dismissException"
         )
         check(
-            "陶瓦状态机：返回等待与关闭异常均复位 waiting",
-            TerracottaService.reduce(.hostScanning, event: .backToWaiting) == .waiting
-                && TerracottaService.reduce(.exception(.unavailable), event: .dismissException) == .waiting
-                && TerracottaService.reduce(.waiting, event: .dismissException) == .waiting,
-            "waiting"
+            "陶瓦状态活动态：host/guest 进行与运行态为 true，waiting/exception 为 false",
+            TerracottaState.hostScanning.isActive && TerracottaState.hostStarting.isActive
+                && TerracottaState.hostOK(code: "c").isActive && TerracottaState.guestStarting.isActive
+                && TerracottaState.guestConnecting.isActive && TerracottaState.guestOK(address: "a:1").isActive
+                && !TerracottaState.waiting.isActive && !TerracottaState.exception(.relayFailed).isActive,
+            "isActive"
         )
         check(
-            "陶瓦失败文案与元数据：7 类失败均有人话说明，内核标注未集成",
-            TerracottaFailure.allCases.allSatisfy { !$0.message.isEmpty }
-                && TerracottaFailure.unavailable.message.contains("未集成")
-                && TerracottaService.terracottaKernelStatus.contains("未集成")
-                && TerracottaService.easyTierStatus.contains("未集成"),
+            "陶瓦失败映射：官方码 → unsupportedOfficialCode，其它解码错误 → invalidCode",
+            TerracottaService.failure(for: .unsupportedOfficialCode) == .unsupportedOfficialCode
+                && TerracottaService.failure(for: .checksumMismatch) == .invalidCode
+                && TerracottaService.failure(for: .invalidAddress) == .invalidCode
+                && TerracottaService.failure(for: .empty) == .invalidCode,
+            "failure(for:)"
+        )
+        check(
+            "陶瓦失败文案与元数据：9 类失败均有人话，特供模式如实标注",
+            TerracottaFailure.allCases.count == 9
+                && TerracottaFailure.allCases.allSatisfy { !$0.message.isEmpty }
+                && TerracottaFailure.relayFailed.message.contains("红石中继")
+                && TerracottaFailure.unsupportedOfficialCode.message.contains("官方陶瓦邀请码")
+                && TerracottaFailure.invalidCode.message.contains("FCLI1-")
+                && TerracottaService.terracottaKernelStatus.contains("iOS 特供")
+                && TerracottaService.terracottaKernelStatus.contains("红石中继")
+                && TerracottaService.terracottaKernelStatus.contains("非官方 Terracotta 协议")
+                && TerracottaService.easyTierStatus.contains("官方陶瓦网络不互通"),
             "\(TerracottaFailure.allCases.count) 类失败"
         )
 

@@ -2,9 +2,8 @@ import SwiftUI
 import UIKit
 
 /// 红石联机（N-03/N-04/N-05/N-06/N-08）：
-/// 节点选择与刷新、本地游戏端口检测、隧道启停（诚实降级：内核未集成）、公网地址解析/复制与失败诊断。
-/// 能力边界：节点拉取/测速、端口探测、地址解析、失败诊断真实可用；
-/// `hongshic` 内核不随包分发（不打包第三方可执行文件），因此启动只会进入「未集成」失败态。
+/// 节点选择与刷新、本地游戏端口检测、纯 Swift 红石中继隧道启停、公网地址复制/长按复制、
+/// 隧道实时日志、内核日志解析与失败诊断。
 struct HongshiRelayView: View {
     @EnvironmentObject private var container: AppContainer
     @StateObject private var tunnel = HongshiTunnelService.shared
@@ -18,7 +17,6 @@ struct HongshiRelayView: View {
     @State private var logInput = ""
     @State private var parsedAddress = ""
     @State private var diagnosis = ""
-    @State private var publicAddress = ""
     @State private var revision = 0
 
     private var nodes: [RelayNode] {
@@ -31,6 +29,18 @@ struct HongshiRelayView: View {
             return match
         }
         return nodes.first
+    }
+
+    /// 公网地址直接取运行态地址（不伪造、不长期保留旧地址）。
+    private var publicAddress: String {
+        if case .running(let address) = tunnel.state {
+            return address
+        }
+        return ""
+    }
+
+    private var recentLogs: [String] {
+        Array(tunnel.logs.suffix(40))
     }
 
     var body: some View {
@@ -53,7 +63,7 @@ struct HongshiRelayView: View {
             } header: {
                 Text("中继节点（\(nodes.count)）")
             } footer: {
-                Text("排序：自定义置顶，其后按 TCP 延迟升序（\(Int(HongshiNodeService.probeTimeoutSeconds * 1000)) ms 超时），不可达排后不丢弃。")
+                Text("排序：自定义置顶，其后按 TCP 延迟升序（\(Int(HongshiNodeService.probeTimeoutSeconds * 1000)) ms 超时），不可达排后不丢弃。节点端口 4396 仅用于测速，隧道固定使用节点主机名 + 8080 控制 / 8000 数据端口。")
             }
 
             Section {
@@ -76,19 +86,19 @@ struct HongshiRelayView: View {
                     .font(.footnote)
                     .foregroundStyle(tunnel.state.isBlocking ? Color.orange : Color.secondary)
                 if !tunnel.lastArguments.isEmpty {
-                    Text("内核启动参数（将来接入内核的固定口径）：" + tunnel.lastArguments.joined(separator: " "))
+                    Text("调用参数（兼容口径）：" + tunnel.lastArguments.joined(separator: " "))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             } header: {
                 Text("红石隧道")
             } footer: {
-                Text("诚实说明：iOS 版按约束不打包第三方可执行文件，未集成 hongshic 内核，也没有 Android VPNService 类机制，因此启动只会进入「未集成」失败态，不会伪造连接成功或公网地址。")
+                Text("主机侧隧道由纯 Swift 实现：连接红石中继 节点主机:8080 建立控制隧道，经 节点主机:8000 数据端口把好友流量转发到本机 127.0.0.1:端口。好友在 Minecraft「多人游戏 → 直接连接」输入上方公网地址即可（需先在游戏内对局域网开放；HTTP/TLS 扫描探测会被直接丢弃）。游戏本体运行仍需运行时（iOS 启动器暂不能自动拉起游戏）。")
             }
 
             Section {
                 if publicAddress.isEmpty {
-                    Text("暂无公网地址").font(.footnote).foregroundStyle(.secondary)
+                    Text("暂无公网地址（隧道运行中才会显示）").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     Text(publicAddress)
                         .font(.body.monospaced())
@@ -98,7 +108,28 @@ struct HongshiRelayView: View {
             } header: {
                 Text("公网地址")
             } footer: {
-                Text("长按地址行或点按钮复制（剪贴板）；无公网地址时不显示假地址。")
+                Text("公网地址取自中继 create_tunnel 响应（节点主机:分配端口），长按地址行或点按钮复制；未运行时不显示旧地址。")
+            }
+
+            Section {
+                if recentLogs.isEmpty {
+                    Text("暂无隧道日志（启动后显示真实协议事件）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(recentLogs.enumerated()), id: \.offset) { pair in
+                                Text(pair.element)
+                                    .font(.caption2.monospaced())
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .frame(minHeight: 80, maxHeight: 180)
+                }
+            } header: {
+                Text("隧道日志（最近 \(recentLogs.count) 行 / 共 \(tunnel.logs.count) 行）")
             }
 
             Section {
@@ -116,9 +147,9 @@ struct HongshiRelayView: View {
                     Text(diagnosis).font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("内核日志解析 / 失败诊断")
+                Text("日志粘贴解析 / 失败诊断")
             } footer: {
-                Text("粘贴内核输出（或一行日志）：解析会先剥 ANSI 颜色转义，跳过回环/内网地址（127.* / 10.* / 192.168.* / 169.254.* / 172.16–31.* / localhost / ::1）与等于当前游戏端口的端口。")
+                Text("粘贴内核输出（或一行日志）：解析会先剥 ANSI 颜色转义，跳过回环/内网地址（127.* / 10.* / 192.168.* / 169.254.* / 172.16–31.* / localhost / ::1）与等于当前游戏端口的端口；诊断覆盖协议失败（拒绝建隧道、数据管道被拒、握手失败、控制连接断开等）与原有 7 条规则。")
             }
         }
         .navigationTitle("红石联机")
@@ -212,6 +243,7 @@ struct HongshiRelayView: View {
     private func toggleTunnel() {
         if tunnel.state.isActive {
             tunnel.stop()
+            parsedAddress = ""
             return
         }
         tunnel.start(node: selectedNode, portText: portText)
@@ -244,7 +276,6 @@ struct HongshiRelayView: View {
         }
         if let address = found {
             parsedAddress = address
-            publicAddress = address
             MultiplayerLogService.shared.record("红石：从日志解析到公网地址 \(address)")
         } else {
             parsedAddress = "未在日志中发现公网地址（已跳过回环/内网地址与本地游戏端口）"

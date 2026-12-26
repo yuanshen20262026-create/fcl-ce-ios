@@ -1,25 +1,25 @@
-# FCL-CE iOS 移植清单（v0.3.3）
+# FCL-CE iOS 移植清单（v0.3.3.1）
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.3.3（对应 IPA 0.3.3 / 构建 34）；上一版 v0.3.2（IPA 0.3.2 / 构建 33） |
+| 文档版本 | v0.3.3.1（对应 IPA 0.3.3.1 / 构建 35）；上一版 v0.3.3（IPA 0.3.3 / 构建 34） |
 | 日期 | 2026-12-26 |
 | 适用代码 | `/workspace/FCL-iOS`（Swift 5.9，最低 iOS 15.0，GPL-3.0，洁净室原创启动器层） |
 | 对齐基线 | `docs/ios-feature-parity-prd.md` 的 13 个功能域、151 项编号（L/V/D/M/W/B/R/SH/P/A/S/N/T） |
 | 状态依据 | **逐项按当前代码事实判定**（读文件 / grep 确认路径），不照抄 PRD 的「可实现性」列 |
-| 本轮范围 | v0.3.3 启动器层「多人联机（红石 + 陶瓦）」8 项：红石官方节点拉取/种子回退/延迟排序（N-03/N-04）、自定义节点规范化与置顶（N-08）、红石隧道控制层与诚实降级（N-05）、红石联机页、公网地址解析 + 失败诊断（N-06）、本地端口探测、陶瓦联机控制层与状态机（N-09）、联机首页整合与联机日志导出（N-01/N-09） |
+| 本轮范围 | v0.3.3.1 多人联机真实可用：红石主机侧协议纯 Swift 实现 `HongshiWireProtocol` / `HongshiTunnelEngine`（N-05）；红石隧道页接入真实状态/日志/地址；陶瓦「iOS 特供兼容模式」邀请码 `TerracottaRoomCode`（N-09，红石中继承载，仅 FCL-CE iOS 互通）；协议失败人话诊断；CI 协议回环自测（`Tools/protocol-test/`）；自检断言 +28 |
 | 合规声明 | 社区非官方版，与 FCL-Team 官方无关；保留 FCL-Team 署名。官方地址：<https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5> |
 
 ## 0. 状态图例
 
 | 图例 | 含义 |
 |---|---|
-| ✅ | 已移植，且本轮（v0.3.3）或既有云端 macOS 编译验证通过；启动器层功能行为完整（不含运行时执行） |
+| ✅ | 已移植，且本轮（v0.3.3.1）或既有云端 macOS 编译验证通过；启动器层功能行为完整（不含运行时执行） |
 | 🟡 | 部分实现：仅有模型 / Store / 示例数据 / 占位 UI / 未接入口；或明细中明确写了「未实现」的缺口 |
 | ⚠️ | 依赖游戏运行时（JVM / Metal / JIT / 输入注入 / 网络栈等），需真机；启动器层只到框架、模型或策略 |
 | ❌ | iOS 不适用（Android 专属机制、体系差异或无对应 API），明确不做 |
 
-> 「v0.3.3 改动」列：`是` = 本轮 v0.3.3 有代码改动；`否` = 本轮未改动（沿用既有实现）。
+> 「改动」列（表头沿用 v0.3.3 列名）：`是` = 该行在 v0.3.3 或 v0.3.3.1 有代码改动；`否` = 仍沿用既有实现。
 > 「iOS 代码位置」列为真实文件路径；写「（无对应实现）」表示该功能点在当前仓库中没有任何对应代码（诚实标记缺口）。
 
 ---
@@ -210,15 +210,15 @@
 
 | 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.3 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
-| N-01 | 多人联机教程入口（开房 / 加入） | ✅ | `Features/Multiplayer/MultiplayerHomeView.swift` | **是（本轮整合红石/陶瓦入口 + 如实说明）** | 教程页改写为如实三段：局域网说明、红石（节点/测速/端口/解析/诊断可用，内核未集成）、陶瓦（须知/开关/格式检查/状态机可用，内核未集成）；首屏新增「多人联机（第三方）」开关（`AppConfiguration.thirdPartyMultiplayerEnabled`，可选字段保旧 JSON）、「红石联机」「陶瓦联机（Terracotta）」入口与「导出联机日志」 |
+| N-01 | 多人联机教程入口（开房 / 加入） | ✅ | `Features/Multiplayer/MultiplayerHomeView.swift` | **是（v0.3.3.1 更新说明）** | 教程页与入口说明按实际能力改写：红石主机侧隧道由纯 Swift 实现（中继 8080 控制 / 8000 数据 → 本机 `127.0.0.1:游戏端口`）；陶瓦为「iOS 特供兼容模式」（红石中继承载，仅 FCL-CE iOS 互通，非官方 Terracotta 协议，官方陶瓦网络不互通）；保留「启用多人联机（第三方）」开关（`AppConfiguration.thirdPartyMultiplayerEnabled`，旧 JSON 兼容）、红石/陶瓦入口与「导出联机日志」；游戏本体运行仍需运行时 |
 | N-02 | 红石联机：局域网开房 / 加入 | ⚠️ | `Core/Services/MultiplayerService.swift`（`hostLAN` / `join`）、`RoomListView.swift` | 否 | 会话记录与地址复制可跑（`MultiplayerSessionStore` 落盘）；实际网络栈（真实开房/进服）依赖游戏运行时，仍 ⚠️ 需真机 |
 | N-03 | 红石联机：节点列表（官方 API + 种子节点 + 自定义节点） | ✅ | `Core/Services/HongshiNodeService.swift`、`Core/Stores/RelayNodeStore.swift`、`Features/Multiplayer/RelayNodeListView.swift`、`Features/Multiplayer/HongshiRelayView.swift` | **是（本轮对齐安卓 HongshiRelay）** | 新增官方节点拉取（`URLSession` 请求 `https://hongshi.site/api/server/list`，超时 5 秒，解析 `{"显示名":"地址"}`）；解析失败/超时/空 → 回退内置种子 `hongshi.site:4396`（「官方 (hongshi.site)」）与 `cn.hongshi.site:4396`（「备用 (cn.hongshi.site)」）；默认端口 4396；自定义节点经 `normalizeNode` 校验并置顶；旧示例节点 `relay.fclce.example` 在加载时迁移移除并补齐真实种子（`RelayNodeStore.migrateLegacyNodes` 纯函数）；刷新按钮 + 状态反馈（成功条数 / 回退种子 / 失败原因）+ 空节点提示。边界：只拉列表与测速，不建隧道 |
 | N-04 | 红石联机：节点 TCP 测速排序 + 刷新节点 | ✅ | `Core/Services/HongshiNodeService.swift`（`probeLatency` / `probeLatencies` / `sortByLatency`）、`MultiplayerService.probe(node:)`、`RelayNodeListView.swift`、`HongshiRelayView.swift` | **是（本轮补批量探测与刷新）** | `NWConnection` TCP 探测默认端口 4396、超时 1.2 秒（对齐安卓 `PROBE_TIMEOUT_MS`）；刷新时并发探测并按延迟升序排序，不可达（`latencyMs < 0`）排后不丢弃；「刷新官方节点」「测速并排序」入口与结果文案；断言覆盖排序（49 条中的排序/回退断言） |
-| N-05 | 红石联机：端口探测 + 隧道启停 + 地址复制 | ⚠️ | `Core/Services/HongshiTunnelService.swift`、`Core/Services/LocalPortProbe.swift`、`Features/Multiplayer/HongshiRelayView.swift`、`Features/Multiplayer/RelayNodeListView.swift` | **是（本轮）** | 真实可用：本地端口探测（候选 `25565` + `25560...25570` + `50000...50050`，去重 62 个，`NWConnection` 每端口 150ms 并发探测；有结果自动填入第一个并提示列表，无结果提示「未发现游戏 LAN 端口（请先在游戏内对局域网开放）」）；隧道控制层状态 `idle/starting/running(address)/failed(reason)/unsupported(reason)` + 启动前校验（选节点 / 端口 1...65535 整数 / 节点地址合法）+ 启动参数纯函数 `["-t", node, "-p", port, "--game-host", "127.0.0.1"]`；公网地址行长按/按钮复制（`UIPasteboard`）。**缺口（保持 ⚠️）**：`hongshic` 内核不随包分发（不打包第三方可执行文件，亦无 Android VPNService 机制），校验通过后只能进入 `unsupported`（固定中文原因），不伪造连接成功/公网地址；真实隧道需真机 + 内核接入 |
-| N-06 | 红石联机：失败人话化诊断 | ✅ | `Core/Services/HongshiDiagnostics.swift`、`Features/Multiplayer/HongshiRelayView.swift`、`MultiplayerService.diagnose(logLine:)`、`MultiplayerDiagnosisView.swift` | **是（本轮对齐安卓 diagnoseFailure/parseEndpoint）** | 7 条规则 + 空日志兜底 + 未知错误首行截断 80 字加省略号（文案对齐安卓 `HongshiKernel.diagnoseFailure`）；公网地址解析 `parseEndpoint(line:gamePort:)`：先剥 ANSI，匹配 IPv4/域名 + 端口，跳过回环/内网（127.*、10.*、192.168.*、169.254.*、172.16–31.*、localhost/0.0.0.0/::1）与本地游戏端口；红石页提供日志粘贴 → 解析地址 → 设为公网地址 与 诊断展示 |
-| N-07 | alliance / EasyTier 中继 | ⚠️ | `Core/Services/TerracottaService.swift`（EasyTier 未集成标注） | 否（仅诚实标注） | 无 alliance / EasyTier 内核（不打包第三方可执行文件），Terracotta 页明示「EasyTier：未集成」，不编造版本号；真实中继需真机 spike，保持 ⚠️ |
-| N-08 | 自定义服务器地址 | ✅ | `HongshiNodeService.normalizeNode(_:)`、`Features/Multiplayer/RelayNodeListView.swift` | **是（本轮改用 normalizeNode）** | 纯函数 `normalizeNode`：去 `http(s)://` 前缀与路径、去空白、无端口补 4396、host 不能为空、端口 1...65535、非法返回 nil；添加表单默认端口 4396，非法输入给明确中文提示；自定义节点置顶（`NodeKind.sortRank`：custom 0 / official 1 / seed 2）；仅自定义节点可删除 |
-| N-09 | Terracotta 第三方联机开关 + 日志分享 | 🟡 | `Core/Services/TerracottaService.swift`、`Features/Multiplayer/TerracottaView.swift`、`Core/Services/MultiplayerLogService.swift`、`Features/Multiplayer/MultiplayerHomeView.swift`、`Core/Models/AppConfiguration.swift`、`Core/Stores/ConfigStore.swift` | **是（本轮启动器层）** | 真实可用：开关 `thirdPartyMultiplayerEnabled`（可选字段保旧 JSON，`ConfigStore.updateThirdPartyMultiplayer`）+ 用户须知（对齐安卓 `terracotta_confirm` / `terracotta_status_uninitialized_desc`）；陶瓦状态机 8 态（`waiting/hostScanning/hostStarting/hostOK/guestStarting/guestConnecting/guestOK/exception`）+ 7 类失败人话（前 6 类对齐安卓 `terracotta_status_exception_desc_*`，第 7 类 `unavailable` 为 iOS 未集成内核）+ 邀请码基本格式校验（去空白、非空、≤256、无空白/控制字符；**仅格式检查，不识别 legacy/PCL2CE/scaffolding 类型**）+ 按状态切换的视图；「导出联机日志」把 `logs/launcher.log` 尾部（≤32KB/≤400 行）与 `logs/multiplayer.log` 操作记录合并落 `Paths.tempRoot` 后弹 `ActivityShareSheet`，无日志明确提示。**缺口（标 🟡）**：无 VPNService 且不打包 Terracotta/EasyTier 内核，开房/加入校验通过后只能进入 `exception(.unavailable)`，不伪造 `hostOK`/`guestOK`/邀请码/备用地址；内核元数据标注「Terracotta 内核：未集成（不随包分发）」「EasyTier：未集成」 |
+| N-05 | 红石联机：端口探测 + 隧道启停 + 地址复制 | ✅ | `Core/Services/HongshiWireProtocol.swift`、`Core/Services/HongshiTunnelEngine.swift`、`Core/Services/HongshiTunnelService.swift`、`Core/Services/LocalPortProbe.swift`、`Features/Multiplayer/HongshiRelayView.swift` | **是（v0.3.3.1 纯 Swift 真实隧道）** | **v0.3.3.1 改 ✅**：纯 Swift 原创实现红石中继主机侧协议（不打包 `hongshic`）——`HongshiWireProtocol` 负责 JSON+`0x00` 控制帧编解码/流式分帧、`create_tunnel` 响应（state/port/uuid，缺字段报错）、控制事件（`new_joiner`/`heartbeat`/未知忽略）、数据握手行 `"<uuid> <join_id>\n"` 与 `200` 应答、首包 HTTP/TLS 扫描探测识别；`HongshiTunnelEngine`（Foundation+Network，串行队列）实现控制连接（`节点主机:8080`）、每个 joiner 独立数据连接（`节点主机:8000`）、首包非探测才连 `127.0.0.1:游戏端口` 并双向透传、控制断开失败清理与 `stop()` 全量取消。本地端口探测（62 候选、150ms 并发）；红石页状态行/启停/公网地址（运行态直接取值，可长按/按钮复制）/隧道日志（最近 200 行）/日志解析与诊断。**已验证**：纯函数断言 + CI `Tools/protocol-test` 用 `HongshiTunnelEngine` 对本地模拟中继（`mock_relay.py`）端到端通过（建隧道事件、数据握手、本地游戏端口收到 `ping-from-joiner`、回程 `pong-from-game`）；**边界**：公网节点现场连通与真实 Minecraft 客户端加入仍待真机，节点 4396 仅测速，隧道固定用节点主机名 + 8080/8000 |
+| N-06 | 红石联机：失败人话化诊断 | ✅ | `Core/Services/HongshiDiagnostics.swift`、`Features/Multiplayer/HongshiRelayView.swift`、`MultiplayerService.diagnose(logLine:)`、`MultiplayerDiagnosisView.swift` | **是（v0.3.3.1 增加协议失败规则）** | 7 条通用规则 + 空日志兜底 + 未知错误首行截断 80 字加省略号（文案对齐安卓 `HongshiKernel.diagnoseFailure`）；v0.3.3.1 在其之前增加 5 条协议失败人话规则（`create_tunnel rejected`、`malformed create_tunnel response`、`relay refused the data pipe`、`data handshake failed`、`control connection closed`，避免 `relayed refused` 被通用 refused 误归类）；公网地址解析 `parseEndpoint(line:gamePort:)`：先剥 ANSI，匹配 IPv4/域名 + 端口，跳过回环/内网（127.*、10.*、192.168.*、169.254.*、172.16–31.*、localhost/0.0.0.0/::1）与本地游戏端口；红石页提供日志粘贴 → 解析地址与诊断展示 |
+| N-07 | alliance / EasyTier 中继 | ⚠️ | `Core/Services/TerracottaService.swift`（EasyTier 状态标注） | 否（仅如实标注） | 官方 alliance / EasyTier 中继未集成（不打包第三方可执行文件），陶瓦页如实标注「EasyTier：未集成（官方陶瓦网络不互通）」，不编造版本号；真实官方 EasyTier 中继需真机 spike，保持 ⚠️（注：iOS 特供兼容模式走红石中继，不使用 EasyTier，见 N-09） |
+| N-08 | 自定义服务器地址 | ✅ | `HongshiNodeService.normalizeNode(_:)`、`Features/Multiplayer/RelayNodeListView.swift` | **是（v0.3.3 改用 normalizeNode）** | 纯函数 `normalizeNode`：去 `http(s)://` 前缀与路径、去空白、无端口补 4396、host 不能为空、端口 1...65535、非法返回 nil；添加表单默认端口 4396，非法输入给明确中文提示；自定义节点置顶（`NodeKind.sortRank`：custom 0 / official 1 / seed 2）；仅自定义节点可删除；隧道只使用其主机名（固定 8080/8000） |
+| N-09 | Terracotta 第三方联机开关 + 日志分享 | ✅ | `Core/Services/TerracottaRoomCode.swift`、`Core/Services/TerracottaService.swift`、`Features/Multiplayer/TerracottaView.swift`、`Core/Services/MultiplayerLogService.swift`、`Features/Multiplayer/MultiplayerHomeView.swift`、`Core/Models/AppConfiguration.swift`、`Core/Stores/ConfigStore.swift` | **是（v0.3.3.1 iOS 特供兼容模式真实可用）** | **⚠️ 标注：iOS 特供兼容模式，仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier 协议，官方陶瓦网络不互通。** **v0.3.3.1 改 ✅**：① 邀请码 `TerracottaRoomCode`（纯 Foundation + 自带 CRC32）格式 `FCLI1-<base64url(无填充) 的 host:port>-<CRC32("FCLI1:"+payload) 低 16 位 %04X>`；支持解码 `FCLI1-…` 与裸 `host:port`；识别官方 `U/…` 等含 `/` 邀请码并明确提示不互通；错误区分空/格式非法/校验不符/官方码/地址非法。② 房主 `startHosting(node:portText:)` 经 `HongshiTunnelService.checkLaunch` → `.hostStarting` → 私有 `HongshiTunnelEngine` 建红石隧道 → `.running(address)` 时编码邀请码 → `.hostOK(code:)` 并记录 `hostAddress`；失败映射 `.relayFailed` + 人话诊断。③ 客人 `join(code:)` / `requestJoin` / `startJoining` 用解码校验 → `.guestConnecting` → `NWConnection` TCP 探测目标（4 秒超时）→ `.guestOK(address:)` / `.exception(.pingHostFail)`。④ 8 态状态机保留，失败 9 类（官方 6 类文案 + `invalidCode` / `unsupportedOfficialCode` / `relayFailed`）；`backToWaiting()` 停引擎/取消探测/清空地址回 `.waiting`；所有状态变化写 `MultiplayerLogService`。⑤ 元数据如实：「陶瓦兼容层：iOS 特供（红石中继承载，非官方 Terracotta 协议）」「EasyTier：未集成（官方陶瓦网络不互通）」。⑥ 视图：节点展示（列表首项，空回退 `hongshi.site`）、端口输入+`LocalPortProbe` 检测、一键创建/加入（无两步多余点击）、邀请码实时解码提示（合法绿/官方码红）、成功展示邀请码+公网地址+复制、异常人话+返回；离开页面复位活动态。边界：仍不集成官方 Terracotta/EasyTier；真实公网节点与 Minecraft 客户端加入待真机 |
 | N-10 | 与账户体系联动（正版/外置凭据传递） | ✅ | `Core/Models/MultiplayerSession.swift`、`RoomListView.swift`（`accountId`） | 否 | 会话关联 `activeAccountIdentifier`（本轮不变） |
 
 ## 13. 工具（Controls / Misc，T-01~T-14）
@@ -259,26 +259,40 @@
 | 整合包（P） | 8 | 2 | 6 | 0 | 0 |
 | 账户（A） | 9 | 4 | 5 | 0 | 0 |
 | 设置（S） | 24 | 11 | 7 | 3 | 3 |
-| 联机（N） | 10 | 6 | 1 | 3 | 0 |
+| 联机（N） | 10 | 8 | 0 | 2 | 0 |
 | 工具（T） | 14 | 5 | 4 | 3 | 2 |
-| **合计** | **151** | **74** | **58** | **14** | **5** |
+| **合计** | **151** | **76** | **57** | **13** | **5** |
 
-> 说明：上表数字由 151 行表格逐行统计得出（✅ 74 + 🟡 58 + ⚠️ 14 + ❌ 5 = 151），脚本复核一致。
-> 本轮 v0.3.3 状态变化（1 项）：N-09 由 ⚠️ 改为 🟡（陶瓦联机控制层/状态机/邀请码格式检查/开关须知/日志分享已落地，但 Terracotta/EasyTier 内核未集成、不可真联机）；其余项备注未变（沿用 v0.3.2 判定）。
+> 说明：上表数字由 151 行表格逐行统计得出（✅ 76 + 🟡 57 + ⚠️ 13 + ❌ 5 = 151），脚本复核一致。
+> 本轮 v0.3.3.1 状态变化（2 项）：N-05 由 ⚠️ 改为 ✅（纯 Swift 红石主机侧协议真实隧道 + 本地模拟中继回环端到端验证）；N-09 由 🟡 改为 ✅（陶瓦 iOS 特供兼容模式：红石中继承载的开房/加入 + `FCLI1` 邀请码 + TCP 探测，**醒目标注：仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier 协议，官方陶瓦网络不互通**）；其余项沿用既有判定（N-02/N-07 保持 ⚠️）。
 
-### 本轮 v0.3.3 的移植点对应条目
+### 本轮 v0.3.3.1 的移植点对应条目
 
 | 本轮项 | 对应 PRD 编号 | 改动文件 | 状态与边界 |
 |---|---|---|---|
-| 版本号 0.3.3 / 34 | S-16 | `App/Info.plist`（关于页读包内版本，无需改） | ✅ 构建号递增 |
+| 版本号 0.3.3.1 / 35 | S-16 | `App/Info.plist` | ✅ 版本号与构建号递增 |
+| 红石主机侧线协议（纯 Swift） | N-05 | `Core/Services/HongshiWireProtocol.swift` | ✅ 控制消息 `JSON+0x00` 编码；流式分帧器（粘包/拆包/空帧跳过）；`create_tunnel` 响应（200 提取 port/uuid、非 200 拒绝、缺字段明确报错）；控制事件 `new_joiner`/`heartbeat`/未知；数据握手行；管道应答仅 `200`；HTTP/TLS 扫描探测识别（正常含 `0x00` 不误判）；建隧道日志格式 |
+| 红石隧道引擎（真实 TCP 转发） | N-05 | `Core/Services/HongshiTunnelEngine.swift` | ✅ Foundation+Network、串行队列；`节点主机:8080` 控制连接、`节点主机:8000` 每 joiner 独立数据连接、`"<uuid> <join_id>\n"` 握手、10 秒首包超时、非探测才连本机 `127.0.0.1:游戏端口` 双向透传、控制断开/失败清理全部会话、`stop()` 全取消且停后不再触发业务事件；参数可注入；事件统一在串行队列回调。边界：公网节点现场连通需真机 |
+| 红石隧道服务与页面 | N-05 / N-06 | `Core/Services/HongshiTunnelService.swift`、`Core/Services/HongshiDiagnostics.swift`、`Features/Multiplayer/HongshiRelayView.swift` | ✅ 状态 `idle/starting/running(address)/failed(reason)`；`checkLaunch` 校验；真实引擎启停；`logs` 保留最近 200 行并在页面展示；运行态公网地址直接展示/长按/按钮复制；协议失败 5 条人话诊断先于旧 7 条规则；删除「内核未集成/只会失败」旧文案 |
+| 陶瓦 iOS 特供邀请码 | N-09 | `Core/Services/TerracottaRoomCode.swift` | ✅ 纯 Foundation + 自带 CRC32：`FCLI1-<base64url(host:port)>-<CRC32 低 16 位 %04X>`；编码校验 host/端口；解码支持 `FCLI1-…` 与裸 `host:port`；识别官方陶瓦 `U/…` 等含 `/` 邀请码并提示不互通；错误区分空/格式非法/校验不符/官方码/地址非法 |
+| 陶瓦 iOS 特供兼容模式服务与视图 | N-09 | `Core/Services/TerracottaService.swift`、`Features/Multiplayer/TerracottaView.swift` | ✅ 8 态语义保留；房主经私有 `HongshiTunnelEngine` 真实建隧道 → `.hostOK(code)` 记录公网地址；客人解码 + `NWConnection` TCP 探测（4 秒）→ `.guestOK(address)` / `.pingHostFail`；失败 9 类（官方 6 类 + `invalidCode`/`unsupportedOfficialCode`/`relayFailed`）；`backToWaiting()` 停引擎/取消探测/清空回 `.waiting`；`onDisappear` 复位活动态；节点展示（列表首项，空回退 `hongshi.site`）、端口检测、实时解码提示、一键创建/加入、复制邀请码/地址、异常人话与返回。**醒目标注：iOS 特供兼容模式，仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier 协议，官方陶瓦网络不互通** |
+| 联机首页如实说明 | N-01 / N-09 | `Features/Multiplayer/MultiplayerHomeView.swift` | ✅ 教程与入口说明改为红石真实隧道、陶瓦 iOS 特供兼容模式（仅 iOS 互通）、进入游戏仍需运行时 |
+| CI 协议回环自测 | N-05 / N-09 / CI | `Tools/protocol-test/mock_relay.py`、`Tools/protocol-test/main.swift`、`.github/workflows/build-ios.yml` | ✅ 本地模拟中继（控制/数据/游戏端口，`--ports` 写端口 JSON、`--result` 写 `{"ok":true,...}`，失败退出码非 0）；`main.swift` 纯函数断言 + 用 `HongshiTunnelEngine` 端到端验证创建事件/握手/本地游戏端口收到 `ping-from-joiner`/回程 `pong-from-game`；workflow 在 xcodebuild 之前 `swiftc` 编译运行，失败即中止；脚本与产物不进入 App target |
+| 纯函数自检断言 | 跨域 | `Core/Utils/PortingSelfCheck.swift`、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ 本轮新增 28 条，断言合计 175 条（`UIScale` 11 + `PortingSelfCheck` 164） |
+
+### 上一轮 v0.3.3 的移植点对应条目（历史留档，已按 v0.3.3.1 修正状态结论）
+
+| 本轮项 | 对应 PRD 编号 | 改动文件 | 状态与边界 |
+|---|---|---|---|
+| 版本号 0.3.3 / 34（历史） | S-16 | `App/Info.plist`（关于页读包内版本，无需改） | ✅ 构建号递增（当前为 0.3.3.1 / 35） |
 | 红石节点服务（官方拉取 + 种子回退 + 延迟排序 + 自定义置顶） | N-03 / N-04 / N-08 | `Core/Services/HongshiNodeService.swift`、`Core/Models/RelayNode.swift`、`Core/Stores/RelayNodeStore.swift`、`Features/Multiplayer/RelayNodeListView.swift` | ✅ `URLSession` 拉 `https://hongshi.site/api/server/list`（5 秒超时）→ 解析 `显示名→地址`；失败/空 → 回退种子 `hongshi.site:4396`、`cn.hongshi.site:4396`；`normalizeNode` 纯函数（去 scheme/路径、去空白、补 4396、host 非空、端口 1~65535）；`NWConnection` 探测（4396，1.2 秒）并发批量 + 延迟升序（不可达排后不丢弃）；自定义置顶；旧示例节点 `relay.fclce.example` 加载时迁移移除。边界：仅节点与测速，不建隧道 |
-| 红石隧道控制层（诚实降级） | N-05 | `Core/Services/HongshiTunnelService.swift` | ✅ 状态 `idle/starting/running(address)/failed(reason)/unsupported(reason)`；启动前校验（选节点 / 端口整数 1~65535 / 节点地址合法）；启动参数口径 `["-t", node, "-p", port, "--game-host", "127.0.0.1"]`。边界：未集成 `hongshic` 内核（不打包第三方可执行文件）→ 校验通过后进入 `unsupported`，不伪造成功 |
-| 公网地址解析 + 失败诊断 | N-06 | `Core/Services/HongshiDiagnostics.swift` | ✅ `stripANSI`、`parseEndpoint(line:gamePort:)`（IPv4/域名 + 端口，跳过回环/内网与游戏端口）、`isLocal`、`diagnoseFailure`（7 规则 + 空日志兜底 + 首行 80 字截断），文案对齐安卓。边界：不做多行日志自动跟踪 |
+| 红石隧道控制层（v0.3.3 历史；v0.3.3.1 已替换为真实实现） | N-05 | `Core/Services/HongshiTunnelService.swift`、`Core/Services/HongshiWireProtocol.swift`、`Core/Services/HongshiTunnelEngine.swift` | ✅ v0.3.3 时仅校验与降级；**v0.3.3.1 已改为纯 Swift 红石主机侧协议真实隧道**（状态 `idle/starting/running(address)/failed(reason)`、8080 控制 / 8000 数据、`create_tunnel` 地址回填、日志 200 行），本地模拟中继端到端验证通过；公网节点现场连通与真实 Minecraft 加入待真机 |
+| 公网地址解析 + 失败诊断 | N-06 | `Core/Services/HongshiDiagnostics.swift` | ✅ `stripANSI`、`parseEndpoint(line:gamePort:)`（IPv4/域名 + 端口，跳过回环/内网与游戏端口）、`isLocal`、`diagnoseFailure`（v0.3.3.1 新增 5 条协议失败规则 + 原 7 规则 + 空日志兜底 + 首行 80 字截断）。边界：不做多行日志自动跟踪 |
 | 本地端口探测 | N-05 | `Core/Services/LocalPortProbe.swift` | ✅ 候选端口 `25565 + 25560...25570 + 50000...50050` 去重 62 个；`NWConnection` 每端口 150ms 并发探测；有结果自动填入第一个并提示列表，无结果提示「未发现游戏 LAN 端口（请先在游戏内对局域网开放）」 |
-| 红石联机页面 | N-01 / N-03 / N-05 / N-06 | `Features/Multiplayer/HongshiRelayView.swift` | ✅ 节点选择/刷新、端口输入与检测、启停按钮与状态行、公网地址长按/按钮复制、内核日志粘贴解析与诊断、能力边界说明 |
-| 陶瓦联机控制层（诚实降级） | N-09 / N-07 | `Core/Services/TerracottaService.swift`、`Features/Multiplayer/TerracottaView.swift` | ✅ 8 态状态机（`waiting/hostScanning/hostStarting/hostOK/guestStarting/guestConnecting/guestOK/exception`）+ 7 类失败人话（6 类对齐安卓 + `unavailable`）+ 邀请码基本格式校验（空/非法/仅格式通过，**不识别 legacy/PCL2CE/scaffolding**）+ 按状态切换 UI；内核元数据「Terracotta 内核：未集成（不随包分发）」「EasyTier：未集成」。边界：无 VPNService/无内核 → 开房与加入只能进 `exception(.unavailable)`，不伪造 `hostOK`/`guestOK` |
+| 红石联机页面 | N-01 / N-03 / N-05 / N-06 | `Features/Multiplayer/HongshiRelayView.swift` | ✅ 节点选择/刷新、端口输入与检测、真实隧道启停与状态行、运行态公网地址复制/长按、隧道日志区、日志粘贴解析与诊断、如实能力说明 |
+| 陶瓦联机控制层（v0.3.3 历史；v0.3.3.1 iOS 特供兼容模式） | N-09 / N-07 | `Core/Services/TerracottaRoomCode.swift`、`Core/Services/TerracottaService.swift`、`Features/Multiplayer/TerracottaView.swift` | ✅ **陶瓦 iOS 特供兼容模式（仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier 协议，官方陶瓦网络不互通）**：8 态状态机 + 真实红石中继承载开房 + `FCLI1` 邀请码 + 客人 TCP 探测（4 秒）+ 9 类失败人话 + 异常/返回复位；元数据「陶瓦兼容层：iOS 特供（红石中继承载，非官方 Terracotta 协议）」「EasyTier：未集成（官方陶瓦网络不互通）」 |
 | 第三方联机开关 + 联机日志导出 | N-09 / N-01 | `Core/Models/AppConfiguration.swift`、`Core/Stores/ConfigStore.swift`、`Core/Services/MultiplayerLogService.swift`、`Features/Multiplayer/MultiplayerHomeView.swift` | ✅ 开关 `thirdPartyMultiplayerEnabled: Bool?`（可选字段保旧 JSON）+ 用户须知；`logs/multiplayer.log` 记录操作事件；导出合并 `logs/launcher.log` 尾部（≤32KB/≤400 行）落 `Paths.tempRoot` 后弹 `ActivityShareSheet`，无日志明确失败；首页新增红石/陶瓦入口与如实说明 |
-| 纯函数自检断言 | 跨域 | `Core/Utils/PortingSelfCheck.swift`、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ 本轮新增 49 条，断言合计 147 条（`UIScale` 11 + `PortingSelfCheck` 136） |
+| 纯函数自检断言 | 跨域 | `Core/Utils/PortingSelfCheck.swift`、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ v0.3.3 新增 49 条；v0.3.3.1 再新增 28 条，断言合计 175 条（`UIScale` 11 + `PortingSelfCheck` 164） |
 
 ### 上一轮 v0.3.2 的移植点对应条目（历史留档）
 
@@ -320,7 +334,7 @@
 
 ## 15. 剩余缺口 Top 12（按影响面排序）
 
-1. **多人联机内核未集成**（N-05/N-07/N-09）：红石隧道（`hongshic`）与陶瓦联机（Terracotta / EasyTier）均属第三方可执行文件，按约束不随包分发且无 Android VPNService 类机制，启动/开房/加入只能进入「未集成」失败态；节点拉取/测速、端口探测、地址解析、失败诊断、邀请码格式检查、状态机与日志导出已在启动器层实现。
+1. **官方陶瓦 / EasyTier 网络不互通**（N-07）：官方 Terracotta 依赖 EasyTier / TUN（iOS 无 VPNService，且不打包第三方可执行文件），官方 alliance / EasyTier 中继未集成；本版多人联机可用的是**纯 Swift 红石中继隧道**（N-05 ✅）与陶瓦 **iOS 特供兼容模式**（N-09 ✅，仅 FCL-CE iOS 互通，非官方协议，官方陶瓦网络不互通）。边界：公网节点现场连通与真实 Minecraft 客户端加入仍待真机验证；游戏本体运行仍需运行时。
 2. **版本安装链路仍是占位**（V-03/V-04/V-05/V-07）：清单 URL 含 `placeholder`，加载器只合成元数据；无法真正装出一个可切换的版本。这是「版本域」最大的功能缺口。
 3. **下载页条目仍为示例数据**（D-01/D-12/D-13/P-01/M-01）：`SourceCatalogService.sampleEntries()` 只返回 2 条示例；真实数据源（Mojang / Modrinth / CurseForge）未接入。
 4. **模组扫描无增量加载**（M-01）：`mods/` 扫描为每次全量合并索引（资源包/光影本轮已改为真实目录扫描，但同样为全量）。
@@ -333,18 +347,20 @@
 11. **资源包/光影包图标与渲染未接**（R-04/SH-02）：`pack.png` 仅标注不解析（图标不显示），光影不注入渲染、下载源未接。
 12. **账户 refreshToken 与真机 Keychain 迁移未验证**（A-09 边界）：`Account` 仅 accessToken；无签名环境 Keychain 可能失败并回退 JSON 明文。
 
-## 16. 运行时待真机清单（⚠️ 项汇总，共 14 项）
+## 16. 运行时待真机清单（⚠️ 项汇总，共 13 项）
 
-⚠️ 项逐条对应（共 14 项，与表格一致）：
+⚠️ 项逐条对应（共 13 项，与表格一致）：
 
 | 领域 | 待真机项 | 数量 | 说明 |
 |---|---|---:|---|
 | 启动 | L-01 | 1 | JVM 参数拼装已就绪；真实启动需 JIT/JRE/Metal 打通后由 `RuntimeBridge.start()` 承载 |
 | 光影 | SH-04 / SH-09 / SH-10 / SH-11 | 4 | GL4ES/VirGL/Zink/Vulkan 后端执行、Vulkan 设备探测、自定义驱动加载、游戏内全屏/帧率 |
 | 设置 | S-18 / S-20 / S-23 | 3 | 游戏内菜单、输入桥接、放大镜/TTS |
-| 联机 | N-02 / N-05 / N-07 | 3 | 局域网开房/加入（真实网络栈）、端口探测与隧道启停（`hongshic` 内核未集成）、alliance/EasyTier 中继（未集成） |
+| 联机 | N-02 / N-07 | 2 | 局域网开房/加入（真实网络栈）；官方 alliance / EasyTier 中继未集成（iOS 特供兼容模式走红石中继，不使用 EasyTier） |
 | 工具 | T-07 / T-08 / T-10 | 3 | 触控/键盘/手柄/陀螺仪注入、键码映射注入、Jar 执行与运行历史 |
-| **合计** | — | **14** | — |
+| **合计** | — | **13** | — |
+
+> 另：N-05 已改 ✅（纯 Swift 红石主机侧协议 + CI 本地模拟中继回环端到端通过），但**公网节点现场连通、真实 Minecraft 客户端经隧道加入、真机 NWConnection 行为**仍需真机确认，不计入 ⚠️ 统计；陶瓦 iOS 特供兼容模式（N-09 ✅）的真实公网开房/加入同样以真机为准。
 
 > 另：模组加载执行（M-01 等）与 `level.dat` NBT 解析（W-01 等）虽在表中记为 🟡（启动器层数据/扫描能力缺口），其「真实生效」同样需真机运行时，但主状态按启动器层缺口计 🟡。
 
@@ -428,25 +444,43 @@ SHA-256 `b9d2291b8577c524b030f58e150614b36c2e99960012433c35f60c1789adbe38`；安
 | 自定义节点置顶 | `fetchNodes` 把 `自定义 (<addr>)` 放最前 | ✅ 对等 | `NodeKind.sortRank`（custom 0 / official 1 / seed 2）在 `RelayNodeStore.list()` 排序；自定义地址经 `normalizeNode` 校验 |
 | 自定义地址宽松解析 | `HongshiRelay.normalizeNode`（去 scheme/路径） | ✅ 对等并加强 | 另校验 host 非空、无端口补 4396、端口 1...65535（非法返回 nil） |
 | 端口探测（LAN 已开放） | `HongshiKernel.detectOpenGamePorts`（25565 + 25560~25570 + 50000~50050） | ✅ 对等 | `LocalPortProbe.candidatePorts()`（去重 62 个）+ 并发 `NWConnection` 探测（每端口 150ms）；有结果回填第一个 |
-| 隧道启动（`hongshic`） | `HongshiKernel.start`（`-t node -p port --game-host 127.0.0.1`）+ `HongshiDialog` 状态/地址 | ⚠️ 仅接口与校验 | `HongshiTunnelService`：校验 + `launchArguments` 参数口径 + 状态机；**内核不打包（不打包第三方可执行文件）→ 进入 `unsupported`**，不伪造运行/公网地址 |
+| 隧道启动（`hongshic`） | `HongshiKernel.start`（`-t node -p port --game-host 127.0.0.1`）+ `HongshiDialog` 状态/地址 | ✅ 纯 Swift 协议实现（v0.3.3.1） | `HongshiTunnelEngine` + `HongshiWireProtocol` 原创实现红石主机侧协议（8080 控制 / 8000 数据 → 本机 `127.0.0.1:游戏端口`），不打包 `hongshic`；`HongshiTunnelService` 状态 `idle/starting/running(address)/failed(reason)`；本地模拟中继回环端到端通过；公网节点与真实客户端待真机 |
 | 公网地址解析 | `HongshiRelay.parseEndpoint` / `isLocal` | ✅ 对等 | `HongshiDiagnostics.parseEndpoint`（剥 ANSI、IPv4/域名 + 端口、跳过回环/内网与游戏端口）+ `isLocal` |
 | 失败人话诊断 | `HongshiKernel.diagnoseFailure`（7 规则 + 80 字截断） | ✅ 对等 | `HongshiDiagnostics.diagnoseFailure`（中文文案对齐安卓，空日志兜底） |
-| 陶瓦状态模型 | `TerracottaState`（8 态 + Exception 6 类型） | ✅ 模型对等 | `TerracottaState`（8 态）+ `TerracottaFailure`（6 类 + `unavailable`），文案对齐 `terracotta_status_exception_desc_*` |
-| 陶瓦开房 / 加入流程 | `Terracotta` + `TerracottaVPNService` + `MultiplayerDialog` | 🟡 仅状态机 | `TerracottaService` 状态机（请求开房 → 扫描 → 创建房间/加入 → `exception(.unavailable)`）；**无 VPNService、无 Terracotta/EasyTier 内核 → 无法真正开房/加入**，不伪造 `hostOK`/`guestOK` |
-| 邀请码输入校验 | `Terracotta.parseRoomCode`（识别 legacy / PCL2CE / scaffolding） | 🟡 仅基本格式 | `validateRoomCodeFormat`（空 / 含空白或控制字符 / 超 256 / 仅格式通过），界面明示「不识别协议类型，真实校验需内核」 |
+| 陶瓦状态模型 | `TerracottaState`（8 态 + Exception 6 类型） | ✅ 模型对等 | `TerracottaState`（8 态）+ `TerracottaFailure`（官方 6 类文案 + `invalidCode` / `unsupportedOfficialCode` / `relayFailed` 共 9 类） |
+| 陶瓦开房 / 加入流程 | `Terracotta` + `TerracottaVPNService` + `MultiplayerDialog` | ✅ iOS 特供兼容模式（非官方协议） | `TerracottaService` 房主经私有 `HongshiTunnelEngine` 建红石隧道 → `.hostOK(code)`；客人 `TerracottaRoomCode` 解码 + `NWConnection` TCP 探测 4 秒 → `.guestOK(address)` / `.pingHostFail`；**仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier 协议，官方陶瓦网络不互通** |
+| 邀请码输入校验 | `Terracotta.parseRoomCode`（识别 legacy / PCL2CE / scaffolding） | ✅ iOS 特供码（不互通官方码） | `TerracottaRoomCode`：`FCLI1-<base64url(host:port)>-<CRC32 低 16 位 %04X>` 编解码 + 校验；支持裸 `host:port`；官方 `U/…` 等含 `/` 邀请码明确提示不互通；错误区分空/格式/校验/官方码/地址 |
 | 用户须知与开关 | `terracotta_confirm` / `terracotta_status_uninitialized_desc` | ✅ 对等 | 联机首页「启用多人联机（第三方）」开关（`AppConfiguration.thirdPartyMultiplayerEnabled`，旧 JSON 兼容）+ 须知文案；未开启时陶瓦页给出提示并禁用操作 |
-| 内核元数据 | `Terracotta.getMetadata`（Terracotta / EasyTier 版本） | 🟡 诚实标注 | 不编造版本号：显示「Terracotta 内核：未集成（不随包分发）」「EasyTier：未集成」 |
+| 内核元数据 | `Terracotta.getMetadata`（Terracotta / EasyTier 版本） | 🟡 诚实标注 | 不编造版本号：显示「陶瓦兼容层：iOS 特供（红石中继承载，非官方 Terracotta 协议）」「EasyTier：未集成（官方陶瓦网络不互通）」 |
 | 日志导出分享 | `terracotta_export_log_share`（Multiplayer Core log） | ✅ 启动器层 | `MultiplayerLogService`：`logs/launcher.log` 尾部 + `logs/multiplayer.log` 操作记录合并落 `Paths.tempRoot` → `ActivityShareSheet`；无日志明确失败 |
 
-> 结论：安卓 v0.3.3 本身无功能改动（仅版本号 0.3.3 / 34）；iOS 本轮完成多人联机（红石 + 陶瓦）**启动器层**移植，
-> 其中节点拉取/测速/排序/迁移、端口探测、公网地址解析、失败诊断、自定义地址规范化、陶瓦状态机与邀请码格式检查、
-> 开关须知与联机日志导出为**真实可用**；隧道与陶瓦内核因「不打包第三方可执行文件」硬约束**诚实降级**（进入未集成失败态），
-> 仍需真机 + 内核接入才能真正联机，本清单不宣称可联机。
+> 结论（v0.3.3.1 更新）：安卓 v0.3.3 本身无功能改动（仅版本号 0.3.3 / 34）；iOS 在 v0.3.3 启动器层基础上，
+> v0.3.3.1 将多人联机做成**真正可用**：红石主机侧协议由纯 Swift 原创实现并经本地模拟中继端到端验证（N-05 ✅），
+> 陶瓦以「iOS 特供兼容模式」复用红石中继实现开房/加入（N-09 ✅，**仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier
+> 协议，官方陶瓦网络不互通**）；节点/测速/端口探测/地址解析/失败诊断/日志导出保持真实可用。
+> 仍需真机确认的边界：公网节点现场连通、真实 Minecraft 客户端经隧道加入、游戏本体运行时（JVM/Metal/JIT/输入注入）。
+
+---
+
+## 17.4 v0.3.3.1 iOS 特供版（多人联机真正可用）对照
+
+| 能力点 | v0.3.3.1 实现 | 验证方式 / 诚实边界 |
+|---|---|---|
+| 红石主机侧协议 | `Core/Services/HongshiWireProtocol.swift`：控制消息 `JSON+0x00`、流式分帧（粘包/拆包/空帧）、`create_tunnel` 响应（200/拒绝/缺字段）、控制事件（`new_joiner`/`heartbeat`/未知）、数据握手行、管道应答 `200`、HTTP/TLS 扫描探测识别 | ✅ 纯函数断言（自检 14 条 + CI `main.swift` 断言）；按主理人本地模拟中继逐帧实测行为原创实现，不打包 `hongshic` |
+| 红石隧道引擎 | `Core/Services/HongshiTunnelEngine.swift`：仅 Foundation+Network、串行队列、控制连接保持、每 joiner 独立数据连接、首包非探测才连 `127.0.0.1:游戏端口` 双向透传、首包超时 10 秒、控制断开失败清理、`stop()` 全取消 | ✅ CI `Tools/protocol-test` 本地模拟中继端到端通过（创建事件、`<uuid> <join_id>\n`、游戏端口收到 `ping-from-joiner`、回程 `pong-from-game`）；边界：真实公网节点与真实 Minecraft 客户端加入待真机 |
+| 红石控制层与页面 | `HongshiTunnelService`（`idle/starting/running(address)/failed(reason)`、`logs` 200 行、真实引擎启停、协议失败诊断）、`HongshiRelayView`（状态/按钮/日志区/运行态地址复制） | ✅ 状态语义与校验断言；页面按真实状态展示，删除旧「未集成」文案 |
+| 陶瓦 iOS 特供兼容模式 | `TerracottaRoomCode`（`FCLI1-<base64url(host:port)>-<CRC32 低 16 位 %04X>`）+ `TerracottaService`（房主红石隧道 → `hostOK(code)`；客人解码 + TCP 探测 4 秒 → `guestOK(address)`/`pingHostFail`）+ `TerracottaView`（节点/端口检测/邀请码实时提示/一键创建加入/复制/异常/返回复位） | ✅ 房间码往返/篡改/官方码/裸地址断言 + 状态机断言；**醒目标注：仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier 协议，官方陶瓦网络不互通**；真实公网开房/加入待真机 |
+| 程序化验证 | CI `Protocol loopback self-test`（`swiftc` 编译 `HongshiWireProtocol` + `HongshiTunnelEngine` + `TerracottaRoomCode` + `Tools/protocol-test/main.swift`，运行 `mock_relay.py`）+ 原有 `build-ios.yml` 构建 IPA | ✅ 协议自测失败即中止构建；`Tools/protocol-test` 不进入 App target |
+| 纯函数断言 | 自检合计 **175 条**（`UIScale` 11 + `PortingSelfCheck` 164；v0.3.3.1 新增 28 条：红石线协议 14、协议失败诊断 5、房间码 12（替换旧格式检查 12）、陶瓦状态机/失败映射/元数据 10、旧 12.3 降级断言 -1、红石状态语义 1（净增 1-1=0）） | ✅ 确定性纯函数，无网络/无 IO |
+
+> 结论：v0.3.3.1 只做「多人联机真正可用」增量，不改动其它模块；官方陶瓦 / EasyTier 网络依旧不互通，
+> 本清单不宣称已与官方陶瓦互通，也不宣称 IPA 可直接进游戏。
 
 ---
 
 ## 18. 验证方式说明
 
-- **编译验证**：GitHub Actions `build-ios.yml`（`macos-latest`）`xcodegen generate` + `xcodebuild archive`（禁签名）+ `ldid` 注入 + 打包 `FCL-CE.ipa`，产物 artifact 名 `FCL-CE-IPA`。
-- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 **147 条**（`UIScale` 11 + `PortingSelfCheck` 136；v0.3.3 新增 49 条：节点规范化 5、官方节点 JSON 解析/回退/排序/迁移 7、隧道参数与校验/降级 6、地址解析与失败诊断 14、端口候选 1、陶瓦邀请码与状态机 12、开关 JSON 兼容 2、联机日志合并与截断 2）。历史：v0.3.2 新增 44 条（合计 98）、v0.3.1 新增 24 条（合计 51；该版文档所记 40 条为误计，实为 43，脚本已复核）。
-- **真机未验证**：运行时（JVM/Metal/JIT/输入注入）、ZIP `deflate` 与 `level.dat` gzip 的 `COMPRESSION_ZLIB` inflate 兼容性、真实网络认证/下载链路、`UIActivityViewController` 在 iPad 的 popover 表现，均需真机验证，本清单不视为已完成。
+- **编译验证**：GitHub Actions `build-ios.yml`（`macos-latest`）先运行 `Protocol loopback self-test`（`swiftc` + `mock_relay.py` 本地模拟中继端到端），再 `xcodegen generate` + `xcodebuild archive`（禁签名）+ `ldid` 注入 + 打包 `FCL-CE.ipa`，产物 artifact 名 `FCL-CE-IPA`。
+- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 **175 条**（`UIScale` 11 + `PortingSelfCheck` 164；v0.3.3.1 新增 28 条：红石主机侧协议 14、协议失败诊断 5、房间码 12（替换旧格式检查 12）、陶瓦状态机/失败映射/元数据 10、旧 12.3 降级断言 -1、红石状态语义 +1）。历史：v0.3.3 新增 49 条（合计 147）、v0.3.2 新增 44 条（合计 98）、v0.3.1 新增 24 条（合计 51；该版文档所记 40 条为误计，实为 43，脚本已复核）。
+- **协议端到端**：`Tools/protocol-test/mock_relay.py` 本地模拟中继（控制/数据/游戏三个本地端口）+ `Tools/protocol-test/main.swift` 驱动 `HongshiTunnelEngine` 真实 TCP 握手与转发；**这验证的是协议实现与本地回环行为，不等同于公网节点现场连通或真实 Minecraft 客户端加入**（仍待真机）。
+- **真机未验证**：运行时（JVM/Metal/JIT/输入注入）、真实公网红石中继节点连通与 Minecraft 客户端加入、真实陶瓦 iOS 特供互通（两台真机）、ZIP `deflate` 与 `level.dat` gzip 的 `COMPRESSION_ZLIB` inflate 兼容性、真实网络认证/下载链路、`UIActivityViewController` 在 iPad 的 popover 表现，均需真机验证，本清单不视为已完成。

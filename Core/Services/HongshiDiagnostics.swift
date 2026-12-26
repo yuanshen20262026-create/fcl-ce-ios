@@ -62,6 +62,22 @@ enum HongshiDiagnostics {
             return "隧道连接失败：内核无输出，请检查节点地址或更换节点后重试"
         }
         let lower = log.lowercased()
+        // v0.3.3.1 主机侧隧道协议失败人话化（先于通用 7 条规则，避免 "refused" 等误归类）。
+        if lower.contains("create_tunnel rejected") {
+            return "中继服务器拒绝创建隧道（create_tunnel rejected）：可能是节点/中继限制或服务异常，请更换节点后重试"
+        }
+        if lower.contains("malformed create_tunnel response") {
+            return "中继服务器返回的建隧道响应不完整或格式异常（malformed create_tunnel response），请更换节点或稍后重试"
+        }
+        if lower.contains("relay refused the data pipe") {
+            return "中继服务器拒绝建立数据通道（relay refused the data pipe），请稍后重试或更换节点"
+        }
+        if lower.contains("data handshake failed") {
+            return "数据通道握手失败（data handshake failed）：中继可能已断开该连接，请重试"
+        }
+        if lower.contains("control connection closed") {
+            return "与中继服务器的控制连接已断开（control connection closed），隧道已停止，请检查网络后重试"
+        }
         if lower.contains("connection refused") || lower.contains("refused") {
             return "节点拒绝连接（端口未开放或服务未启动），请更换节点或稍后重试"
         }

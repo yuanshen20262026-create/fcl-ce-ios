@@ -1,40 +1,76 @@
 import SwiftUI
 import UIKit
 
-/// 陶瓦联机（Terracotta，N-09）：状态流转 UI + 邀请码格式检查 + 用户须知 + 诚实降级。
-/// 能力边界：iOS 无 Android `VPNService`，且按约束不打包 Terracotta / EasyTier 可执行文件，
-/// 因此开房 / 加入只会进入「未集成」失败态，不伪造 `hostOK` / `guestOK` / 邀请码 / 备用地址。
+/// 陶瓦联机（Terracotta，N-09）——「iOS 特供兼容模式」。
+/// 不集成官方 Terracotta / EasyTier 内核，改为纯 Swift 红石中继隧道承载开房/加入，
+/// 仅支持 FCL-CE iOS 之间互通，非官方 Terracotta 协议，官方陶瓦网络不互通。
 struct TerracottaView: View {
     @EnvironmentObject private var container: AppContainer
     @StateObject private var service = TerracottaService.shared
 
     @State private var codeInput = ""
+    @State private var portText = ""
+    @State private var portStatus = ""
+    @State private var isDetectingPort = false
     @State private var noticeFeedback = ""
 
-    /// 与安卓 `terracotta_confirm` / `terracotta_status_uninitialized_desc` 对齐的用户须知。
+    /// 用户须知（保留第三方声明与法律提示，并如实说明 iOS 特供兼容模式）。
     static let userNotice = """
     用户须知
 
     Terracotta 是第三方开源免费软件，使用中如遇问题请通过相关渠道向开发者反馈。
     Terracotta 使用 P2P 技术：连接成功后房间内玩家直连，不经过第三方服务器中转，最终联机体验主要取决于各参与者的网络状况。
     在整个多人联机过程中，你必须严格遵守所在国家或地区的全部法律法规。
-    当前 iOS 版未集成陶瓦联机内核（不随包分发），仅提供用户须知、邀请码格式检查与状态流转，不会真正建房或加入房间。
+    当前 iOS 版为「iOS 特供兼容模式」：不集成官方 Terracotta / EasyTier 内核，由纯 Swift 红石中继隧道承载开房与加入，仅支持 FCL-CE iOS 之间互通；非官方 Terracotta 协议，官方陶瓦网络不互通。
     """
 
     private var enabled: Bool {
         container.configStore.isThirdPartyMultiplayerEnabled
     }
 
-    private var codeCheck: TerracottaRoomCodeCheck {
-        TerracottaService.validateRoomCodeFormat(codeInput)
+    /// 房主节点：优先取节点列表第一个，列表为空回退种子 hongshi.site。
+    private var hostNode: RelayNode? {
+        container.relayNodeStore.list().first
+    }
+
+    private var hostNodeDisplay: String {
+        if let node = hostNode {
+            let name = node.displayName.isEmpty ? node.host : node.displayName
+            return "\(name)（主机名 \(node.host)，中继 8080/8000）"
+        }
+        return "hongshi.site（内置种子，中继 8080/8000）"
+    }
+
+    private var codeDecodeResult: Result<String, TerracottaCodeError>? {
+        let trimmed = TerracottaRoomCode.sanitize(codeInput)
+        guard !trimmed.isEmpty else { return nil }
+        return TerracottaRoomCode.decode(trimmed)
     }
 
     private var codeHintColor: Color {
-        switch codeCheck {
-        case .empty: return Color.secondary
-        case .invalid: return Color.red
-        case .formatOk: return Color.green
+        guard let result = codeDecodeResult else { return Color.secondary }
+        switch result {
+        case .success: return Color.green
+        case .failure: return Color.red
         }
+    }
+
+    private var codeHintText: String {
+        guard let result = codeDecodeResult else {
+            return "输入 iOS 特供邀请码（FCLI1-…）或直接粘贴 主机:端口"
+        }
+        switch result {
+        case .success(let address):
+            return "邀请码校验通过，可加入：\(address)"
+        case .failure(let error):
+            return error.message
+        }
+    }
+
+    private var isCodeValid: Bool {
+        guard let result = codeDecodeResult else { return false }
+        if case .success = result { return true }
+        return false
     }
 
     var body: some View {
@@ -46,9 +82,9 @@ struct TerracottaView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } header: {
-                Text("内核元数据（诚实标注）")
+                Text("陶瓦兼容层（iOS 特供，如实标注）")
             } footer: {
-                Text("iOS 版无 Android VPNService，且按约束不打包第三方可执行文件：不编造内核 / EasyTier 版本号。")
+                Text("iOS 无 VPNService 且不打包第三方可执行文件：本页用纯 Swift 红石中继隧道承载开房/加入，仅 FCL-CE iOS 之间互通；非官方 Terracotta 协议，官方陶瓦网络不互通。进入游戏仍需运行时。")
             }
 
             if !enabled {
@@ -59,13 +95,79 @@ struct TerracottaView: View {
                 }
             }
 
-            Section {
-                stateContent
-            } header: {
-                Text("陶瓦联机")
+            if case .waiting = service.state {
+                hostSection
+                guestSection
+                Section {
+                    Text(Self.userNotice)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("用户须知")
+                }
+            } else {
+                Section {
+                    stateContent
+                } header: {
+                    Text("陶瓦联机")
+                }
             }
         }
         .navigationTitle("陶瓦联机")
+        .onDisappear {
+            if service.state.isActive {
+                service.backToWaiting()
+            }
+        }
+    }
+
+    // MARK: - 房主区（等待态）
+
+    private var hostSection: some View {
+        Section {
+            Text("房主节点：\(hostNodeDisplay)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("游戏端口（例如 25565）", text: $portText)
+                .keyboardType(.numberPad)
+            Button(isDetectingPort ? "正在检测本地端口…" : "检测端口") { detectPorts() }
+                .disabled(isDetectingPort)
+            if !portStatus.isEmpty {
+                Text(portStatus).font(.caption2).foregroundStyle(.secondary)
+            }
+            Button("开始创建房间") {
+                service.startHosting(node: hostNode, portText: portText)
+            }
+            .disabled(!enabled || isDetectingPort)
+        } header: {
+            Text("我要开房（房主）")
+        } footer: {
+            Text("先在游戏内对局域网开放，再检测/填写游戏端口。创建后经红石中继隧道生成 iOS 特供邀请码；仅 FCL-CE iOS 客人可加入。")
+        }
+    }
+
+    // MARK: - 客人区（等待态）
+
+    private var guestSection: some View {
+        Section {
+            TextField("FCLI1-… 或 主机:端口", text: $codeInput)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            Text(codeHintText)
+                .font(.caption2)
+                .foregroundStyle(codeHintColor)
+            Button("加入房间") {
+                service.join(code: codeInput)
+            }
+            .disabled(!enabled || !isCodeValid)
+            if !noticeFeedback.isEmpty {
+                Text(noticeFeedback).font(.caption).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("我要加入（客人）")
+        } footer: {
+            Text("输入房主提供的 iOS 特供邀请码（FCLI1-…）或直接粘贴房主公网地址（主机:端口）。官方陶瓦 / PCL2CE / Scaffolding 邀请码（含 /）不互通，会明确提示。")
+        }
     }
 
     // MARK: - 按状态切换内容
@@ -74,17 +176,33 @@ struct TerracottaView: View {
     private var stateContent: some View {
         switch service.state {
         case .waiting:
-            waitingContent
+            emptyView
         case .hostScanning:
-            hostScanningContent
+            progressContent(
+                title: "正在准备创建房间…",
+                detail: "请确认游戏已对局域网开放并填写端口，然后点「开始创建房间」。",
+                backTitle: "返回（将关闭房间）"
+            )
         case .hostStarting:
-            progressContent(title: "正在创建房间…", backTitle: "返回（将停止创建房间）")
+            progressContent(
+                title: "正在创建房间…",
+                detail: "正在通过红石中继隧道创建房间并生成 iOS 特供邀请码（公网地址来自中继响应）。",
+                backTitle: "返回（将关闭房间）"
+            )
         case .hostOK(let code):
             hostOKContent(code: code)
         case .guestStarting:
-            guestStartingContent
+            progressContent(
+                title: "正在准备加入房间…",
+                detail: "邀请码校验通过，即将探测房间地址。",
+                backTitle: "返回（不会影响其他玩家）"
+            )
         case .guestConnecting:
-            progressContent(title: "正在加入房间…", backTitle: "返回（不会阻止其他玩家加入房间）")
+            progressContent(
+                title: "正在加入房间…",
+                detail: "正在用 TCP 探测房主公网地址（约 \(Int(TerracottaService.guestProbeTimeoutSeconds)) 秒超时）。",
+                backTitle: "返回（不会影响其他玩家）"
+            )
         case .guestOK(let address):
             guestOKContent(address: address)
         case .exception(let failure):
@@ -92,85 +210,17 @@ struct TerracottaView: View {
         }
     }
 
-    @ViewBuilder
-    private var waitingContent: some View {
-        Text("我要开房（房主）").font(.headline)
-        Text("创建房间并生成邀请码，与朋友一起游玩")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        Button("我要开房") { service.requestHost() }
-            .disabled(!enabled)
-
-        Divider()
-
-        Text("我要加入（客人）").font(.headline)
-        Text("输入房主提供的邀请码加入游戏世界")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        TextField("邀请码（例如 U/XXXX-XXXX-XXXX-XXXX）", text: $codeInput)
-            .textFieldStyle(.roundedBorder)
-            .autocapitalization(.allCharacters)
-            .disableAutocorrection(true)
-        if !codeCheck.hint.isEmpty {
-            Text(codeCheck.hint)
-                .font(.caption2)
-                .foregroundStyle(codeHintColor)
-        }
-        Button("加入房间") {
-            let result = service.requestJoin(code: codeInput)
-            switch result {
-            case .formatOk:
-                noticeFeedback = ""
-            case .empty:
-                noticeFeedback = "请输入邀请码"
-            case .invalid:
-                noticeFeedback = "邀请码格式不合法（不能含空白或控制字符，长度不超过 \(TerracottaService.maxRoomCodeLength)）"
-            }
-        }
-        .disabled(!enabled || codeCheck != .formatOk)
-        if !noticeFeedback.isEmpty {
-            Text(noticeFeedback).font(.caption).foregroundStyle(.orange)
-        }
-
-        Divider()
-
-        Text(Self.userNotice)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+    private var emptyView: some View {
+        Text("请从等待页选择开房或加入。").font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder
-    private var hostScanningContent: some View {
-        Text("正在扫描局域网世界").font(.headline)
-        Text("请打开存档，按 ESC 选择「对局域网开放」，再选择「开启局域网世界」。")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        Button("开始创建房间") { service.startHosting() }
-            .disabled(!enabled)
-        Button("返回（将同时停止扫描局域网世界）") { service.backToWaiting() }
-    }
-
-    @ViewBuilder
-    private var guestStartingContent: some View {
-        HStack(spacing: 8) {
-            ProgressView()
-            Text("正在准备加入房间…").font(.subheadline)
-        }
-        Text("说明：iOS 版未集成陶瓦联机内核，下一步只会进入「未集成」失败态，不会真正加入房间。")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        Button("开始加入房间") { service.startJoining(code: codeInput) }
-            .disabled(!enabled)
-        Button("返回（不会阻止其他玩家加入房间）") { service.backToWaiting() }
-    }
-
-    @ViewBuilder
-    private func progressContent(title: String, backTitle: String) -> some View {
+    private func progressContent(title: String, detail: String, backTitle: String) -> some View {
         HStack(spacing: 8) {
             ProgressView()
             Text(title).font(.subheadline)
         }
-        Text("说明：iOS 版未集成陶瓦联机内核，此处不会真正完成，将进入「未集成」失败态。")
+        Text(detail)
             .font(.caption2)
             .foregroundStyle(.secondary)
         Button(backTitle) { service.backToWaiting() }
@@ -179,28 +229,37 @@ struct TerracottaView: View {
     @ViewBuilder
     private func hostOKContent(code: String) -> some View {
         Text("房间已创建").font(.headline)
-        Text("邀请码（已复制）：").font(.caption).foregroundStyle(.secondary)
+        Text("iOS 特供邀请码（仅 FCL-CE iOS 互通）").font(.caption).foregroundStyle(.secondary)
         Text(code)
             .font(.body.monospaced())
             .onLongPressGesture { copyText(code, toast: "邀请码已复制到剪贴板") }
         Button("复制邀请码") { copyText(code, toast: "邀请码已复制到剪贴板") }
-        Text("请提醒好友在 fclce - 多人联机 或 HMCL / PCL CE 中选择客人模式并输入该邀请码。")
+        if !noticeFeedback.isEmpty {
+            Text(noticeFeedback).font(.caption2).foregroundStyle(.secondary)
+        }
+        Text("公网地址：").font(.caption).foregroundStyle(.secondary)
+        Text(service.hostAddress)
+            .font(.body.monospaced())
+            .onLongPressGesture { copyText(service.hostAddress, toast: "公网地址已复制到剪贴板") }
+        Button("复制公网地址") { copyText(service.hostAddress, toast: "公网地址已复制到剪贴板") }
+        Text("请把邀请码或公网地址发给使用 FCL-CE iOS 的好友：对方在「陶瓦联机 → 我要加入」输入邀请码（或直接粘贴地址）即可。好友进入 Minecraft 后到「多人游戏 → 直接连接」输入该公网地址（你需先在游戏内对局域网开放）。")
             .font(.caption2)
             .foregroundStyle(.secondary)
-        Button("返回（将关闭房间，其他玩家会离开且无法重进）") { service.backToWaiting() }
+        Button("返回（关闭房间）") { service.backToWaiting() }
     }
 
     @ViewBuilder
     private func guestOKContent(address: String) -> some View {
-        Text("已加入房间").font(.headline)
-        Text("请启动游戏，进入多人游戏，双击 Terracotta 大厅。备用地址：")
-            .font(.caption)
+        Text("已连接房间").font(.headline)
+        Text("房间地址：").font(.caption).foregroundStyle(.secondary)
         Text(address)
             .font(.body.monospaced())
-            .onLongPressGesture { copyText(address, toast: "备用地址已复制到剪贴板") }
-        Button("复制备用地址") { copyText(address, toast: "备用地址已复制到剪贴板") }
-        Text("非必要请不要使用该地址。").font(.caption2).foregroundStyle(.secondary)
-        Button("返回（不会阻止其他玩家加入房间）") { service.backToWaiting() }
+            .onLongPressGesture { copyText(address, toast: "房间地址已复制到剪贴板") }
+        Button("复制地址") { copyText(address, toast: "房间地址已复制到剪贴板") }
+        Text("请启动游戏，进入 Minecraft「多人游戏 → 直接连接」输入上方地址加入房主世界（房主需先对局域网开放；游戏本体运行仍需运行时）。")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        Button("返回（不会影响其他玩家）") { service.backToWaiting() }
     }
 
     @ViewBuilder
@@ -209,13 +268,39 @@ struct TerracottaView: View {
         Text(failure.message)
             .font(.footnote)
             .foregroundStyle(.orange)
-        Button("返回等待（请重试）") { service.dismissException() }
-        Button("回到等待页") { service.backToWaiting() }
+        if !service.lastFailureDetail.isEmpty && service.lastFailureDetail != failure.message {
+            Text("详细原因：\(service.lastFailureDetail)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        Button("返回等待（可重试）") { service.backToWaiting() }
     }
 
     // MARK: - 动作
 
+    private func detectPorts() {
+        guard !isDetectingPort else { return }
+        isDetectingPort = true
+        portStatus = "正在检测本地端口…"
+        Task {
+            let ports = await LocalPortProbe.probeOpenPorts()
+            await MainActor.run {
+                isDetectingPort = false
+                if let first = ports.first {
+                    portText = String(first)
+                    portStatus = "检测到开放端口：" + ports.map(String.init).joined(separator: ", ")
+                } else {
+                    portStatus = "未发现游戏 LAN 端口（请先在游戏内对局域网开放）"
+                }
+                MultiplayerLogService.shared.record(
+                    "陶瓦：端口检测 → " + (ports.isEmpty ? "无开放端口" : ports.map(String.init).joined(separator: ","))
+                )
+            }
+        }
+    }
+
     private func copyText(_ text: String, toast: String) {
+        guard !text.isEmpty else { return }
         UIPasteboard.general.string = text
         noticeFeedback = toast
         MultiplayerLogService.shared.record("陶瓦：\(toast)")

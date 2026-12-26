@@ -17,6 +17,20 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      # 协议回环自测：先纯函数断言 HongshiWireProtocol / TerracottaRoomCode，
+      # 再用 HongshiTunnelEngine 对本地模拟中继（mock_relay.py）做真实端到端。
+      # 产物在 build/ 下，不进入 App target。
+      - name: Protocol loopback self-test
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O -o build/protocol-test \
+            Core/Services/HongshiWireProtocol.swift \
+            Core/Services/HongshiTunnelEngine.swift \
+            Core/Services/TerracottaRoomCode.swift \
+            Tools/protocol-test/main.swift
+          ./build/protocol-test Tools/protocol-test/mock_relay.py
+
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
 

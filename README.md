@@ -67,7 +67,10 @@ Xcode 中选择 scheme `FCL-CE`，Target 选任意 iOS 15+ 模拟器或真机即
   `KeychainStore` 在无签名/ad-hoc 环境下可能失败，`AccountStore` 会自动回退 JSON 明文（保留令牌不丢）并在日志标注；
   资源包/光影扫描只读清单与语言文件，不解析图像/GLSL；本轮仍为启动器层，不能进游戏。
   详见 `docs/ios-parity-checklist.md`。
-- v0.3.3 边界：多人联机（红石 + 陶瓦）只做到启动器层——节点拉取/测速排序、本地端口探测、公网地址解析、
-  失败诊断、邀请码基本格式检查、状态机与联机日志导出真实可用；**不打包 hongshic / Terracotta / EasyTier 内核**
-  （零第三方二进制），隧道与陶瓦开房/加入只会进入「未集成」失败态，不伪造连接成功；仍不能进游戏。
-  详见 `docs/ios-parity-checklist.md` §17.3。
+- v0.3.3.1 边界：多人联机（红石 + 陶瓦 iOS 特供兼容模式）**真实可用**——红石主机侧隧道由纯 Swift
+  实现（`HongshiTunnelEngine`：节点主机 8080 控制 / 8000 数据 → 本机 `127.0.0.1:游戏端口`），
+  陶瓦「iOS 特供兼容模式」复用该隧道实现开房/加入（`FCLI1-…` 邀请码），仅 FCL-CE iOS 之间互通，
+  **非官方 Terracotta / EasyTier 协议、官方陶瓦网络不互通**；不打包 hongshic / Terracotta / EasyTier
+  第三方二进制。协议已用本地模拟中继回环端到端验证（CI 每轮运行），公网节点现场连通与真实
+  Minecraft 客户端加入仍待真机；游戏本体运行仍需运行时（真机）。详见 `docs/ios-parity-checklist.md` §17.4。
+  （历史：v0.3.3 的启动器层降级状态见 §17.3。）

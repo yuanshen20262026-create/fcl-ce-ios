@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 联机教程入口 + 会话 + 红石/陶瓦入口 + 第三方联机开关 + 联机日志导出（N-01/N-02/N-09）。
-/// v0.3.3：接入红石联机与陶瓦联机（启动器层），如实标注能力边界（隧道/陶瓦内核未集成）。
+/// v0.3.3.1：红石隧道改为纯 Swift 主机侧协议实现、陶瓦为 iOS 特供兼容模式（均仅 FCL-CE iOS 互通），如实标注能力边界。
 struct MultiplayerHomeView: View {
     @EnvironmentObject private var container: AppContainer
 
@@ -26,11 +26,11 @@ struct MultiplayerHomeView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("局域网开房 / 加入").font(.headline)
                                 Text("同一 Wi-Fi 下，一方开启局域网世界，另一方在多人游戏列表加入。")
-                                Text("红石联机（启动器层）").font(.headline)
-                                Text("节点拉取与测速、本地端口探测、公网地址解析、失败诊断真实可用；隧道内核（hongshic）未集成，不打包第三方可执行文件，启动只会进入「未集成」失败态。")
+                                Text("红石联机").font(.headline)
+                                Text("节点拉取与测速、本地端口探测、公网地址复制、失败诊断可用；主机侧隧道由纯 Swift 实现，经红石中继 8080 控制 / 8000 数据端口转发到本机 127.0.0.1:端口。好友在 Minecraft「多人游戏 → 直接连接」输入公网地址即可（需先在游戏内对局域网开放）。")
                                     .foregroundStyle(.secondary)
-                                Text("陶瓦联机（Terracotta）").font(.headline)
-                                Text("用户须知、开关、邀请码基本格式检查与状态流转可用；Terracotta / EasyTier 内核未集成（iOS 无 VPNService），无法真正开房或加入房间。")
+                                Text("陶瓦联机（Terracotta，iOS 特供兼容模式）").font(.headline)
+                                Text("房主用红石中继隧道真实开房并生成 iOS 特供邀请码（FCLI1-…），客人输入邀请码（或直接粘贴 主机:端口）经 TCP 探测后可加入。仅 FCL-CE iOS 之间互通，非官方 Terracotta / EasyTier 协议，官方陶瓦网络不互通。")
                                     .foregroundStyle(.secondary)
                                 Text("以上均为启动器层能力，进入游戏仍需运行时（真机）。")
                                     .font(.caption)
@@ -62,7 +62,7 @@ struct MultiplayerHomeView: View {
                     NavigationLink("陶瓦联机（Terracotta）") {
                         TerracottaView().environmentObject(container)
                     }
-                    Text("能力边界：节点/端口/地址解析/诊断已可用；红石隧道与陶瓦联机内核未集成（不打包第三方可执行文件），启动只会进入「未集成」失败态，不会伪造连接成功、房间或邀请码。")
+                    Text("能力边界：红石隧道与陶瓦 iOS 特供兼容模式已真实可用（仅 FCL-CE iOS 互通，非官方 Terracotta 协议，官方陶瓦网络不互通，且不打包第三方可执行文件）；进入游戏本体仍需运行时（真机）。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 } header: {

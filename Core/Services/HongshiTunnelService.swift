@@ -1,13 +1,12 @@
 import Foundation
 import Combine
 
-/// 红石隧道状态（对齐安卓 `HongshiKernel.start/stop` 的状态语义，诚实降级）。
+/// 红石隧道状态（对齐安卓 `HongshiKernel.start/stop` 的状态语义，v0.3.3.1 起由纯 Swift 主机侧协议真实驱动）。
 enum HongshiTunnelState: Equatable {
     case idle
     case starting
     case running(address: String)
     case failed(reason: String)
-    case unsupported(reason: String)
 
     /// 状态行展示文案。
     var summary: String {
@@ -20,8 +19,6 @@ enum HongshiTunnelState: Equatable {
             return "运行中，公网地址：\(address)"
         case .failed(let reason):
             return "启动失败：\(reason)"
-        case .unsupported(let reason):
-            return reason
         }
     }
 
@@ -30,15 +27,15 @@ enum HongshiTunnelState: Equatable {
         switch self {
         case .starting, .running:
             return true
-        case .idle, .failed, .unsupported:
+        case .idle, .failed:
             return false
         }
     }
 
-    /// 是否处于失败/未集成态（用于状态着色）。
+    /// 是否处于失败态（用于状态着色）。
     var isBlocking: Bool {
         switch self {
-        case .failed, .unsupported:
+        case .failed:
             return true
         case .idle, .starting, .running:
             return false
@@ -54,23 +51,28 @@ enum HongshiLaunchCheck: Equatable {
 
 /// 红石隧道控制层（对齐安卓 `HongshiKernel` 的接口与校验，N-05/N-07）。
 ///
-/// 诚实边界：iOS 版按约束不打包第三方可执行文件（`hongshic` 内核），也没有 Android `VPNService` 类机制，
-/// 因此校验通过后只能进入 `unsupported` 明确失败态——**绝不伪造**「连接成功 / 运行中 / 公网地址」。
-/// 已真实实现：启动前校验、启动参数口径（`-t <node> -p <port> --game-host 127.0.0.1`）、状态展示与复位。
+/// v0.3.3.1：iOS 版不打包第三方可执行文件（`hongshic`），改为**纯 Swift 实现红石中继主机侧协议**
+/// （`HongshiTunnelEngine`）：连接 `节点主机:8080` 建立控制隧道，经 `节点主机:8000` 数据端口转发到本机
+/// `127.0.0.1:<游戏端口>`，运行中公网地址直接来自 `create_tunnel` 响应（`<节点主机>:<port>`）。
+/// 已真实实现：启动前校验、真实协议握手/数据转发、状态流转、隧道日志（最近 200 行）与失败人话诊断。
 final class HongshiTunnelService: ObservableObject {
     static let shared = HongshiTunnelService()
 
-    /// 诚实降级原因（固定文案，UI 与断言共用）。
-    static let unsupportedReason =
-        "iOS 版未集成红石隧道内核：按不打包第三方可执行文件的约束，当前仅支持节点选择、端口探测、公网地址解析与失败诊断"
+    /// 日志最多保留行数。
+    static let maxLogLines = 200
 
     @Published private(set) var state: HongshiTunnelState = .idle
-    /// 最近一次启动参数（对齐安卓 `hongshic -t <node> -p <port> --game-host 127.0.0.1`，作为将来内核接入的固定口径）。
+    /// 最近一次启动参数（对齐安卓 `hongshic -t <node> -p <port> --game-host 127.0.0.1` 的兼容口径）。
     @Published private(set) var lastArguments: [String] = []
+    /// 最近隧道日志（真实协议事件 / 错误 / 状态变化，最多保留 200 行）。
+    @Published private(set) var logs: [String] = []
+
+    private var engine: HongshiTunnelEngine?
+    private var activeToken = UUID()
 
     private init() {}
 
-    /// 启动参数（纯函数，对齐安卓 `HongshiKernel.start` 的 ProcessBuilder 参数）。
+    /// 启动参数（纯函数，对齐安卓 `HongshiKernel.start` 的 ProcessBuilder 参数兼容口径）。
     static func launchArguments(node: String, port: Int) -> [String] {
         ["-t", node, "-p", "\(port)", "--game-host", "127.0.0.1"]
     }
@@ -94,32 +96,104 @@ final class HongshiTunnelService: ObservableObject {
         return .ready(node: "\(parts.host):\(parts.port)", port: port)
     }
 
-    /// 一次「启动」的判定结果（纯函数）：
-    /// 校验不通过 → `.failed`（附明确原因，不给启动参数）；
-    /// 校验通过 → `.unsupported`（附固定降级原因 + 对齐安卓的启动参数）。
-    static func startOutcome(node: RelayNode?, portText: String) -> (state: HongshiTunnelState, arguments: [String]) {
-        switch checkLaunch(node: node, portText: portText) {
+    /// 触发启动：校验失败 → `.failed`；校验通过 → `.starting` 并启动真实隧道引擎。
+    @discardableResult
+    func start(node: RelayNode?, portText: String) -> HongshiTunnelState {
+        stopEngine(clearLogs: false)
+        switch Self.checkLaunch(node: node, portText: portText) {
         case .invalid(let reason):
-            return (.failed(reason: reason), [])
-        case .ready(let address, let port):
-            return (.unsupported(reason: unsupportedReason), launchArguments(node: address, port: port))
+            lastArguments = []
+            state = .failed(reason: reason)
+            appendLog("启动前校验失败：\(reason)")
+            MultiplayerLogService.shared.record("红石隧道启动失败：\(reason)")
+            return state
+        case .ready(let nodeAddress, let port):
+            guard let parts = HongshiNodeService.splitHostPort(nodeAddress) else {
+                state = .failed(reason: "节点地址不合法：\(nodeAddress)")
+                return state
+            }
+            lastArguments = Self.launchArguments(node: nodeAddress, port: port)
+            state = .starting
+            appendLog("正在启动红石隧道：\(parts.host):\(HongshiWireProtocol.defaultControlPort) 控制 / \(parts.host):\(HongshiWireProtocol.defaultDataPort) 数据 → 本机 127.0.0.1:\(port)")
+            MultiplayerLogService.shared.record("红石隧道启动：节点 \(nodeAddress)，游戏端口 \(port)")
+
+            let token = UUID()
+            activeToken = token
+            let configuration = HongshiTunnelEngine.Configuration(
+                relayHost: parts.host,
+                gamePort: port,
+                controlPort: HongshiWireProtocol.defaultControlPort,
+                dataPort: HongshiWireProtocol.defaultDataPort,
+                gameHost: "127.0.0.1",
+                firstByteTimeout: 10.0,
+                logTunnelHandshake: true
+            )
+            let newEngine = HongshiTunnelEngine(configuration: configuration)
+            newEngine.onEvent = { [weak self] event in
+                DispatchQueue.main.async {
+                    self?.handle(event, token: token)
+                }
+            }
+            engine = newEngine
+            newEngine.start()
+            return state
         }
     }
 
-    /// 触发启动：校验失败 → `.failed`；校验通过 → `.unsupported`（不伪造运行态）。
-    @discardableResult
-    func start(node: RelayNode?, portText: String) -> HongshiTunnelState {
-        let outcome = Self.startOutcome(node: node, portText: portText)
-        lastArguments = outcome.arguments
-        state = outcome.state
-        MultiplayerLogService.shared.record("红石隧道启动：\(outcome.state.summary)")
-        return state
-    }
-
-    /// 停止并复位（错误态与未集成态均复位为空闲）。
+    /// 停止并复位为空闲（同时清理所有隧道会话与连接）。
     func stop() {
+        stopEngine(clearLogs: false)
         state = .idle
         lastArguments = []
+        appendLog("红石隧道已停止（复位为空闲）")
         MultiplayerLogService.shared.record("红石隧道已停止（复位为空闲）")
+    }
+
+    // MARK: - 内部
+
+    private func stopEngine(clearLogs: Bool) {
+        activeToken = UUID()
+        if let engine = engine {
+            self.engine = nil
+            engine.onEvent = nil
+            engine.stop()
+        }
+        if clearLogs {
+            logs.removeAll()
+        }
+    }
+
+    private func handle(_ event: HongshiTunnelEngine.Event, token: UUID) {
+        guard token == activeToken else { return }
+        switch event {
+        case .running(let address):
+            state = .running(address: address)
+            appendLog("隧道运行中：公网地址 \(address)")
+            MultiplayerLogService.shared.record("红石隧道运行中：公网地址 \(address)")
+        case .log(let line):
+            appendLog(line)
+        case .failed(let reason):
+            let human = HongshiDiagnostics.diagnoseFailure(log: reason)
+            state = .failed(reason: human)
+            appendLog("隧道失败：\(reason)")
+            appendLog("诊断：\(human)")
+            MultiplayerLogService.shared.record("红石隧道失败：\(human)")
+            // 引擎已自行清理；此处释放引用并失效旧 token，避免过期回调。
+            engine?.onEvent = nil
+            engine = nil
+            activeToken = UUID()
+        case .stopped:
+            if case .running = state {
+                state = .idle
+                lastArguments = []
+            }
+        }
+    }
+
+    private func appendLog(_ line: String) {
+        logs.append(line)
+        if logs.count > Self.maxLogLines {
+            logs.removeFirst(logs.count - Self.maxLogLines)
+        }
     }
 }
