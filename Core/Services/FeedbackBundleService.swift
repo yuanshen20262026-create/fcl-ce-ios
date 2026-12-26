@@ -5,9 +5,17 @@ import UIKit
 final class FeedbackBundleService {
     static let shared = FeedbackBundleService()
 
+    /// 包内版本文案（`版本（构建 N）`）；与关于页同一读取口径，修复此处原先硬编码 "0.2.6" 的问题。
+    static var versionText: String {
+        let info = Foundation.Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "未知"
+        let build = info?["CFBundleVersion"] as? String ?? "未知"
+        return "\(short)（构建 \(build)）"
+    }
+
     /// 反馈包内容模型。
     struct Bundle {
-        var version: String = "0.2.6"
+        var version: String = FeedbackBundleService.versionText
         var deviceModel: String = ""
         var systemVersion: String = ""
         var diagnostics: String = ""

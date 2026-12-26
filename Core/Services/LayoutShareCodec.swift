@@ -48,9 +48,13 @@ final class LayoutShareCodec {
     }
 
     /// FCL ↔ ZL 双向转换（T-05）：基于公开基准的缺省值语义，独立实现。
+    /// v0.3.0（T-06）：上滑疾跑阈值 `sprintThreshold` 与键值 `sprintKeycode` 按原值保留，
+    /// 往返（含分享码）不丢失；缺失时由 `effectiveSprintThreshold` / `effectiveSprintKeycode` 回退默认。
     func convertToZL(_ layout: TouchLayout) -> TouchLayout {
         var converted = layout
         converted.schemaVersion = 1
+        converted.sprintThreshold = layout.sprintThreshold
+        converted.sprintKeycode = layout.sprintKeycode
         converted.buttons = layout.buttons.map { button in
             var item = button
             // ZL 基准：摇杆上滑疾跑默认值关闭。

@@ -48,7 +48,14 @@ struct ThemeSettingsView: View {
             builtinWallpaperSection
             contrastSelfCheckSection
             Section("UI 缩放") {
-                Stepper("档位：\(draft.uiScale)", value: $draft.uiScale, in: 1...6)
+                Picker("缩放档位", selection: $draft.uiScale) {
+                    ForEach(UIScale.levels, id: \.value) { level in
+                        Text("\(level.percent)%").tag(level.value)
+                    }
+                }
+                Text("当前：\(UIScale.label(for: draft.uiScale))（映射系统动态字体级别 \(UIScale.level(for: draft.uiScale).systemName)，iOS 15 可用）；点「保存主题」后立即生效。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Button("保存主题") {
@@ -213,7 +220,8 @@ struct ThemeSettingsView: View {
                 "wallpaperKind": draft.wallpaperKind.rawValue,
                 "builtinWallpaperID": draft.builtinWallpaperID ?? "无",
                 "primaryHex": draft.primaryHex,
-                "accentHex": draft.accentHex
+                "accentHex": draft.accentHex,
+                "uiScale": "\(draft.uiScale)（\(UIScale.label(for: draft.uiScale))）"
             ])
         } catch {
             saveSucceeded = false

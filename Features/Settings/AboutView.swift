@@ -13,6 +13,15 @@ struct AboutView: View {
         "游戏内菜单 / 放大镜 / TTS——依赖运行时承载"
     ]
 
+    /// 从包内 `Info.plist` 读取版本号与构建号（v0.3.0 修复：不再硬编码过期版本号）。
+    /// 读取失败时显示「未知」，不伪造版本。
+    private var buildInfoText: String {
+        let info = Bundle.main.infoDictionary
+        let shortVersion = info?["CFBundleShortVersionString"] as? String ?? "未知"
+        let buildNumber = info?["CFBundleVersion"] as? String ?? "未知"
+        return "版本：\(shortVersion)（构建 \(buildNumber)）· 最低系统：iOS 15.0"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -32,7 +41,7 @@ struct AboutView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("构建信息").font(.headline)
-                    Text("版本：0.2.6 · 最低系统：iOS 15.0")
+                    Text(buildInfoText)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Text("签名：ad-hoc（ldid 注入 get-task-allow）· 分发：TrollStore 侧载")

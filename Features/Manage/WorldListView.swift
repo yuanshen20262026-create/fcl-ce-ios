@@ -2,10 +2,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// 世界列表 / 详情 / 导入导出 / 备份（W-01~W-07）。
+/// v0.3.0：新增「导出」——`ArchiveService.pack` 打包 `saves/<世界目录>` 到
+/// `Paths.tempRoot/导出-<世界名>-<时间戳>.zip`，并用 `ActivityShareSheet` 弹出系统分享面板；
+/// 失败时给出明确中文原因，不留静默失败。
 struct WorldListView: View {
     @EnvironmentObject private var container: AppContainer
     @State private var showImporter = false
     @State private var feedback = ""
+    @State private var shareItems: [Any] = []
+    @State private var showShareSheet = false
 
     private var profileId: String { container.configStore.configuration.activeProfileIdentifier ?? "" }
     private var worlds: [WorldInfo] { container.worldStore.list(profileId: profileId) }
@@ -22,6 +27,7 @@ struct WorldListView: View {
                         HStack(spacing: 12) {
                             Button("备份") { backup(world) }
                             Button("还原最新") { restoreLatest(world) }
+                            Button("导出") { export(world) }
                             if world.isSnapshotPending {
                                 Label("待快照", systemImage: "camera")
                                     .font(.caption)
@@ -59,6 +65,9 @@ struct WorldListView: View {
                 feedback = "选择失败：\(error.localizedDescription)"
             }
         }
+        .sheet(isPresented: $showShareSheet) {
+            ActivityShareSheet(items: shareItems)
+        }
     }
 
     private func backup(_ world: WorldInfo) {
@@ -82,5 +91,49 @@ struct WorldListView: View {
         case .success(let url): feedback = "已还原到：\(url.lastPathComponent)"
         case .failure(let error): feedback = "还原失败：\(error.reason)"
         }
+    }
+
+    // MARK: - 导出（W-02，v0.3.0）
+
+    /// 打包世界目录为临时 zip 并弹出系统分享面板；每步失败都给出明确原因。
+    private func export(_ world: WorldInfo) {
+        let folder = Paths.savesDirectory(profileId: profileId)
+            .appendingPathComponent(world.folderName, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else {
+            feedback = "导出失败：找不到世界目录 \(world.folderName)（可能已被删除或尚未下载）"
+            return
+        }
+        let tempRoot = Paths.tempRoot
+        do {
+            try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true, attributes: nil)
+        } catch {
+            feedback = "导出失败：无法创建临时目录（\(error.localizedDescription)）"
+            return
+        }
+        let safeName = sanitizedFileName(world.worldName)
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let target = tempRoot.appendingPathComponent("导出-\(safeName)-\(stamp).zip")
+        switch ArchiveService.pack(directory: folder, to: target) {
+        case .failure(let error):
+            feedback = "导出失败：\(error.reason)"
+        case .success(let url):
+            feedback = "已导出：\(url.lastPathComponent)"
+            shareItems = [url]
+            showShareSheet = true
+            Logging.structured("世界已导出", fields: [
+                "world": world.worldName,
+                "folder": world.folderName,
+                "file": url.lastPathComponent
+            ])
+        }
+    }
+
+    /// 文件名净化：去掉路径分隔符与控制字符，空串回退「世界」。
+    private func sanitizedFileName(_ raw: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
+        let cleaned = raw.components(separatedBy: forbidden).joined(separator: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "世界" : cleaned
     }
 }

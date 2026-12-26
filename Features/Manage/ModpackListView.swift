@@ -2,10 +2,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// 整合包导入 / 安装 / 导出 / 更新 / MultiMC（P-01~P-07）。
+/// v0.3.0：导出成功后弹出 `ActivityShareSheet` 系统分享面板（P-04），失败给出明确原因。
 struct ModpackListView: View {
     @EnvironmentObject private var container: AppContainer
     @State private var showImporter = false
     @State private var feedback = ""
+    @State private var shareItems: [Any] = []
+    @State private var showShareSheet = false
 
     private var packs: [ModpackManifest] { container.modpackStore.list() }
 
@@ -55,6 +58,9 @@ struct ModpackListView: View {
                 feedback = "选择失败：\(error.localizedDescription)"
             }
         }
+        .sheet(isPresented: $showShareSheet) {
+            ActivityShareSheet(items: shareItems)
+        }
     }
 
     private func handleImport(_ url: URL) {
@@ -95,10 +101,19 @@ struct ModpackListView: View {
         }
     }
 
+    /// 导出整合包清单（P-04）：成功后弹出系统分享面板；失败给出明确原因。
     private func export(_ pack: ModpackManifest) {
         switch ModpackService.shared.export(manifest: pack, mods: []) {
-        case .success(let url): feedback = "已导出：\(url.lastPathComponent)"
-        case .failure(let error): feedback = "导出失败：\(error.reason)"
+        case .success(let url):
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                feedback = "导出失败：导出文件未生成（\(url.lastPathComponent)）"
+                return
+            }
+            feedback = "已导出：\(url.lastPathComponent)"
+            shareItems = [url]
+            showShareSheet = true
+        case .failure(let error):
+            feedback = "导出失败：\(error.reason)"
         }
     }
 }

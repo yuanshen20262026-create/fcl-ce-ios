@@ -49,6 +49,7 @@ struct RuntimeSelfCheckView: View {
                 capabilityCard
                 inputCard
                 startCard
+                portingSelfCheckCard
                 reloadButton
             }
             .padding()
@@ -61,6 +62,37 @@ struct RuntimeSelfCheckView: View {
         .onDisappear {
             unregisterInputListener()
         }
+    }
+
+    // MARK: - v0.3.0 移植自检（纯函数断言）
+
+    /// 把 UI 缩放六档映射、摇杆上滑疾跑阈值/键值、旧布局与分享码兼容的断言直接展示出来。
+    /// 断言全部为确定性纯函数，无外部依赖，不触发任何网络或运行时调用。
+    private var portingSelfCheckCard: some View {
+        let assertions = PortingSelfCheck.assertions()
+        let passed = assertions.filter { $0.passed }.count
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("v0.3.0 移植自检（UI 缩放 / 疾跑阈值 / 分享码兼容）", systemImage: "checkmark.seal")
+                .font(.headline)
+            Text("\(passed)/\(assertions.count) 通过")
+                .font(.subheadline.bold())
+                .foregroundStyle(passed == assertions.count ? Color.green : Color.orange)
+            ForEach(assertions) { assertion in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(assertion.passed ? "✓" : "✗") \(assertion.name)")
+                        .font(.caption)
+                        .foregroundStyle(assertion.passed ? Color.secondary : Color.orange)
+                    if !assertion.detail.isEmpty {
+                        Text(assertion.detail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: - 卡片

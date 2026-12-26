@@ -31,6 +31,8 @@ struct ContentView: View {
             }
             .background(Color.clear)
         }
+        // S-05（v0.3.0）：UI 缩放六档经 iOS 15 可用的 dynamicTypeSize 映射生效（75%~200%）。
+        .dynamicTypeSize(UIScale.dynamicTypeSize(for: themeStore.settings.uiScale))
         .environmentObject(bootstrap)
         .environmentObject(container)
         .environmentObject(themeStore)
