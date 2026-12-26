@@ -663,6 +663,349 @@ enum PortingSelfCheck {
             legacyAccount == nil ? "解码失败" : "已解码"
         )
 
+        // 12. v0.3.3 多人联机（红石节点/隧道 + 公网地址解析/失败诊断 + 端口探测 + 陶瓦状态机）纯函数断言。
+
+        // 12.1 节点地址规范化（对齐安卓 HongshiRelay.normalizeNode + 端口校验）
+        check(
+            "节点规范化：无端口补默认 4396",
+            HongshiNodeService.normalizeNode("hongshi.site") == "hongshi.site:4396",
+            HongshiNodeService.normalizeNode("hongshi.site") ?? "nil"
+        )
+        check(
+            "节点规范化：去 http:// 前缀与路径",
+            HongshiNodeService.normalizeNode("http://hongshi.site/api/server/list") == "hongshi.site:4396",
+            HongshiNodeService.normalizeNode("http://hongshi.site/api/server/list") ?? "nil"
+        )
+        check(
+            "节点规范化：保留显式端口并去 https:// 前缀与查询串",
+            HongshiNodeService.normalizeNode("https://relay.example.com:8080/x?y=1") == "relay.example.com:8080",
+            HongshiNodeService.normalizeNode("https://relay.example.com:8080/x?y=1") ?? "nil"
+        )
+        check(
+            "节点规范化：空白输入返回 nil",
+            HongshiNodeService.normalizeNode("   ") == nil,
+            "nil"
+        )
+        check(
+            "节点规范化：端口 0 / 超界 / 非数字均非法",
+            HongshiNodeService.normalizeNode("hongshi.site:0") == nil
+                && HongshiNodeService.normalizeNode("hongshi.site:65536") == nil
+                && HongshiNodeService.normalizeNode("hongshi.site:abc") == nil,
+            "非法端口均返回 nil"
+        )
+
+        // 12.2 官方节点列表 JSON 解析与回退（对齐安卓 fetchNodes 的 mapTypeOf 映射）
+        let officialJSON = #"{"广州": "gz.hongshi.site", "备用": "cn.hongshi.site:4396", "空值": "   ", "非字符串": 12}"#
+        let officialNodes = HongshiNodeService.parseOfficialNodes(Data(officialJSON.utf8))
+        check(
+            "官方节点解析：有效条目 2 个且端口补默认 4396",
+            officialNodes.count == 2
+                && officialNodes.contains { $0.displayName == "广州" && $0.host == "gz.hongshi.site" && $0.port == 4396 && $0.kind == .official }
+                && officialNodes.contains { $0.displayName == "备用" && $0.host == "cn.hongshi.site" && $0.port == 4396 },
+            "解析 \(officialNodes.count) 个"
+        )
+        check(
+            "官方节点解析：非法 JSON 返回空",
+            HongshiNodeService.parseOfficialNodes(Data("not-json".utf8)).isEmpty,
+            "空"
+        )
+        check(
+            "官方节点解析：全部空地址返回空",
+            HongshiNodeService.parseOfficialNodes(Data(#"{"a": " ", "b": ""}"#.utf8)).isEmpty,
+            "空"
+        )
+        let fallbackOutcome = HongshiNodeService.resolveNodes(responseData: nil)
+        check(
+            "官方节点回退：响应缺失 → 内置种子 2 个（hongshi.site / cn.hongshi.site）",
+            fallbackOutcome.source == .seedFallback
+                && fallbackOutcome.nodes.count == 2
+                && fallbackOutcome.nodes.contains { $0.host == "hongshi.site" && $0.port == 4396 && $0.kind == .seed }
+                && fallbackOutcome.nodes.contains { $0.host == "cn.hongshi.site" && $0.port == 4396 && $0.kind == .seed },
+            fallbackOutcome.source.rawValue
+        )
+        let officialOutcome = HongshiNodeService.resolveNodes(responseData: Data(#"{"广州":"gz.hongshi.site"}"#.utf8))
+        check(
+            "官方节点裁决：有效响应优先于种子",
+            officialOutcome.source == .official
+                && officialOutcome.nodes.count == 1
+                && officialOutcome.nodes.first?.host == "gz.hongshi.site",
+            officialOutcome.source.rawValue
+        )
+        let latencyInput = [
+            RelayNode(identifier: "slow", host: "a.example", port: 4396, kind: .official, latencyMs: -1, isAvailable: false, displayName: "A"),
+            RelayNode(identifier: "fast", host: "b.example", port: 4396, kind: .official, latencyMs: 40, isAvailable: true, displayName: "B"),
+            RelayNode(identifier: "mid", host: "c.example", port: 4396, kind: .official, latencyMs: 120, isAvailable: true, displayName: "C"),
+            RelayNode(identifier: "slow2", host: "d.example", port: 4396, kind: .official, latencyMs: -1, isAvailable: false, displayName: "D")
+        ]
+        let sortedLatency = HongshiNodeService.sortByLatency(latencyInput).map { $0.identifier }
+        check(
+            "节点排序：延迟升序且不可达排后不丢弃",
+            sortedLatency == ["fast", "mid", "slow", "slow2"],
+            sortedLatency.joined(separator: ",")
+        )
+        let legacyNodes = [
+            RelayNode(identifier: "seed-primary", host: "relay.fclce.example", port: 25565, kind: .seed, displayName: "社区主节点（示例）"),
+            RelayNode(identifier: "custom-1", host: "my.relay.example", port: 4396, kind: .custom, displayName: "我的节点")
+        ]
+        let migratedNodes = RelayNodeStore.migrateLegacyNodes(legacyNodes)
+        check(
+            "节点迁移：移除旧示例节点并补齐真实种子，保留自定义",
+            !migratedNodes.contains { $0.host == "relay.fclce.example" }
+                && migratedNodes.contains { $0.host == "my.relay.example" && $0.kind == .custom }
+                && migratedNodes.contains { $0.host == "hongshi.site" && $0.port == 4396 && $0.kind == .seed }
+                && migratedNodes.contains { $0.host == "cn.hongshi.site" && $0.port == 4396 && $0.kind == .seed },
+            "迁移后 \(migratedNodes.count) 个节点"
+        )
+
+        // 12.3 红石隧道控制层（启动参数 / 校验 / 诚实降级）
+        let expectedArgs = ["-t", "hongshi.site:4396", "-p", "25565", "--game-host", "127.0.0.1"]
+        let launchArgs = HongshiTunnelService.launchArguments(node: "hongshi.site:4396", port: 25565)
+        check(
+            "红石启动参数：对齐安卓 -t/-p/--game-host 127.0.0.1",
+            launchArgs == expectedArgs,
+            launchArgs.joined(separator: " ")
+        )
+        let sampleNode = RelayNode(
+            identifier: "seed-primary",
+            host: "hongshi.site",
+            port: 4396,
+            kind: .seed,
+            displayName: "官方 (hongshi.site)"
+        )
+        var nilNodeRejected = false
+        if case .invalid = HongshiTunnelService.checkLaunch(node: nil, portText: "25565") { nilNodeRejected = true }
+        check("红石启动校验：未选节点 → 不通过", nilNodeRejected, "未选节点")
+        var emptyPortRejected = false
+        if case .invalid = HongshiTunnelService.checkLaunch(node: sampleNode, portText: "  ") { emptyPortRejected = true }
+        var outOfRangePortRejected = false
+        if case .invalid = HongshiTunnelService.checkLaunch(node: sampleNode, portText: "65536") { outOfRangePortRejected = true }
+        check(
+            "红石启动校验：空端口与越界端口均不通过",
+            emptyPortRejected && outOfRangePortRejected,
+            "空/越界端口校验"
+        )
+        var readyOK = false
+        if case .ready(let readyNode, let readyPort) = HongshiTunnelService.checkLaunch(node: sampleNode, portText: " 25565 ") {
+            readyOK = readyNode == "hongshi.site:4396" && readyPort == 25565
+        }
+        check("红石启动校验：合法节点 + 端口通过并归一化地址", readyOK, "ready")
+        let unsupportedOutcome = HongshiTunnelService.startOutcome(node: sampleNode, portText: "25565")
+        check(
+            "红石启动结果：校验通过后进入未集成失败态（不伪造运行）",
+            unsupportedOutcome.state == .unsupported(reason: HongshiTunnelService.unsupportedReason)
+                && unsupportedOutcome.arguments == expectedArgs,
+            unsupportedOutcome.state.summary
+        )
+        let failedOutcome = HongshiTunnelService.startOutcome(node: sampleNode, portText: "abc")
+        var failedIsFailed = false
+        if case .failed = failedOutcome.state { failedIsFailed = true }
+        check(
+            "红石启动结果：校验失败进入 failed 且无启动参数",
+            failedIsFailed && failedOutcome.arguments.isEmpty,
+            failedOutcome.state.summary
+        )
+
+        // 12.4 公网地址解析 + 失败诊断（对齐安卓 parseEndpoint / isLocal / diagnoseFailure）
+        let ansiSample = "\u{001B}[32maddress\u{001B}[0m"
+        check(
+            "ANSI 去色：去除颜色转义",
+            HongshiDiagnostics.stripANSI(ansiSample) == "address",
+            HongshiDiagnostics.stripANSI(ansiSample)
+        )
+        check(
+            "公网地址解析：带前缀文本中提取 IPv4:端口",
+            HongshiDiagnostics.parseEndpoint(line: "your public address is 103.45.67.89:12345", gamePort: 25565) == "103.45.67.89:12345",
+            HongshiDiagnostics.parseEndpoint(line: "your public address is 103.45.67.89:12345", gamePort: 25565) ?? "nil"
+        )
+        check(
+            "公网地址解析：带 ANSI 转义仍可解析",
+            HongshiDiagnostics.parseEndpoint(line: "\u{001B}[33m103.45.67.89:12345\u{001B}[0m", gamePort: 25565) == "103.45.67.89:12345",
+            "ANSI"
+        )
+        check(
+            "公网地址解析：跳过回环地址",
+            HongshiDiagnostics.parseEndpoint(line: "listen 127.0.0.1:12345", gamePort: 25565) == nil,
+            "nil"
+        )
+        check(
+            "公网地址解析：跳过 192.168 / 10 / 172.16 内网地址",
+            HongshiDiagnostics.parseEndpoint(line: "192.168.1.9:12345", gamePort: 25565) == nil
+                && HongshiDiagnostics.parseEndpoint(line: "10.1.2.3:12345", gamePort: 25565) == nil
+                && HongshiDiagnostics.parseEndpoint(line: "172.16.5.6:12345", gamePort: 25565) == nil,
+            "nil"
+        )
+        check(
+            "公网地址解析：跳过端口等于本地游戏端口",
+            HongshiDiagnostics.parseEndpoint(line: "103.45.67.89:25565", gamePort: 25565) == nil,
+            "nil"
+        )
+        check(
+            "公网地址解析：识别域名:端口",
+            HongshiDiagnostics.parseEndpoint(line: "connect relay.example.com:4396", gamePort: 25565) == "relay.example.com:4396",
+            "域名"
+        )
+        check(
+            "本地/内网判定：172.16 内网为真、172.32 为假、localhost/::1 为真",
+            HongshiDiagnostics.isLocal("172.16.0.1")
+                && !HongshiDiagnostics.isLocal("172.32.0.1")
+                && HongshiDiagnostics.isLocal("localhost")
+                && HongshiDiagnostics.isLocal("::1"),
+            "isLocal"
+        )
+        check(
+            "失败诊断：空日志给出无输出提示",
+            HongshiDiagnostics.diagnoseFailure(log: "   ") == "隧道连接失败：内核无输出，请检查节点地址或更换节点后重试",
+            "空日志"
+        )
+        check(
+            "失败诊断：connection refused → 节点拒绝连接",
+            HongshiDiagnostics.diagnoseFailure(log: "dial tcp: connection refused").contains("节点拒绝连接"),
+            HongshiDiagnostics.diagnoseFailure(log: "dial tcp: connection refused")
+        )
+        check(
+            "失败诊断：i/o timeout → 连接节点超时",
+            HongshiDiagnostics.diagnoseFailure(log: "read tcp: i/o timeout").contains("连接节点超时"),
+            HongshiDiagnostics.diagnoseFailure(log: "read tcp: i/o timeout")
+        )
+        check(
+            "失败诊断：no such host → 无法解析节点域名",
+            HongshiDiagnostics.diagnoseFailure(log: "lookup node: no such host").contains("无法解析节点域名"),
+            HongshiDiagnostics.diagnoseFailure(log: "lookup node: no such host")
+        )
+        check(
+            "失败诊断：权限 / 端口占用 / 鉴权三条规则",
+            HongshiDiagnostics.diagnoseFailure(log: "permission denied").contains("权限不足")
+                && HongshiDiagnostics.diagnoseFailure(log: "listen tcp: address already in use").contains("端口被占用")
+                && HongshiDiagnostics.diagnoseFailure(log: "401 unauthorized").contains("鉴权失败"),
+            "三条规则"
+        )
+        let longUnknown = String(repeating: "x", count: 120)
+        let longDiagnosis = HongshiDiagnostics.diagnoseFailure(log: longUnknown)
+        check(
+            "失败诊断：未知错误截断首行 80 字并加省略号",
+            longDiagnosis == "隧道连接失败：" + String(repeating: "x", count: 80) + "…",
+            longDiagnosis
+        )
+
+        // 12.5 本地端口探测候选（对齐安卓 detectOpenGamePorts）
+        let candidates = LocalPortProbe.candidatePorts()
+        check(
+            "端口候选：去重有序 62 个（25565 起、50050 止）",
+            candidates.count == 62
+                && candidates.first == 25565
+                && candidates.last == 50050
+                && Set(candidates).count == candidates.count
+                && candidates.contains(25560)
+                && candidates.contains(50000),
+            "共 \(candidates.count) 个"
+        )
+
+        // 12.6 陶瓦联机：邀请码格式 + 状态机 + 失败文案
+        check(
+            "陶瓦邀请码：去首尾空白",
+            TerracottaService.sanitizeRoomCode("  U/ABCD-1234  ") == "U/ABCD-1234",
+            "sanitize"
+        )
+        check(
+            "陶瓦邀请码：空输入为 empty",
+            TerracottaService.validateRoomCodeFormat("   ") == .empty,
+            "empty"
+        )
+        check(
+            "陶瓦邀请码：含空白/控制字符为 invalid",
+            TerracottaService.validateRoomCodeFormat("ABC DEF") == .invalid
+                && TerracottaService.validateRoomCodeFormat("ABC\nDEF") == .invalid,
+            "invalid"
+        )
+        check(
+            "陶瓦邀请码：超长 257 字符为 invalid",
+            TerracottaService.validateRoomCodeFormat(String(repeating: "A", count: 257)) == .invalid,
+            "257 字符"
+        )
+        check(
+            "陶瓦邀请码：普通邀请码仅格式通过（不识别协议类型）",
+            TerracottaService.validateRoomCodeFormat("U/XXXX-XXXX-XXXX-XXXX") == .formatOk
+                && TerracottaRoomCodeCheck.formatOk.hint.contains("仅基本格式校验"),
+            "formatOk"
+        )
+        check(
+            "陶瓦状态机：请求开房 → 扫描局域网世界",
+            TerracottaService.reduce(.waiting, event: .requestHost) == .hostScanning,
+            "hostScanning"
+        )
+        check(
+            "陶瓦状态机：开始创建房间 → 未集成失败（不伪造 hostOK）",
+            TerracottaService.reduce(.hostScanning, event: .startHosting) == .exception(.unavailable),
+            "exception(unavailable)"
+        )
+        check(
+            "陶瓦状态机：合法邀请码请求加入 → 准备加入",
+            TerracottaService.reduce(.waiting, event: .requestJoin("U/XXXX-XXXX-XXXX-XXXX")) == .guestStarting,
+            "guestStarting"
+        )
+        check(
+            "陶瓦状态机：非法/空邀请码请求加入保持原状态",
+            TerracottaService.reduce(.waiting, event: .requestJoin("")) == .waiting
+                && TerracottaService.reduce(.waiting, event: .requestJoin("A B")) == .waiting,
+            "waiting"
+        )
+        check(
+            "陶瓦状态机：开始加入 → 未集成失败（不伪造 guestOK）",
+            TerracottaService.reduce(.guestStarting, event: .startJoining("U/XXXX-XXXX-XXXX-XXXX")) == .exception(.unavailable),
+            "exception(unavailable)"
+        )
+        check(
+            "陶瓦状态机：返回等待与关闭异常均复位 waiting",
+            TerracottaService.reduce(.hostScanning, event: .backToWaiting) == .waiting
+                && TerracottaService.reduce(.exception(.unavailable), event: .dismissException) == .waiting
+                && TerracottaService.reduce(.waiting, event: .dismissException) == .waiting,
+            "waiting"
+        )
+        check(
+            "陶瓦失败文案与元数据：7 类失败均有人话说明，内核标注未集成",
+            TerracottaFailure.allCases.allSatisfy { !$0.message.isEmpty }
+                && TerracottaFailure.unavailable.message.contains("未集成")
+                && TerracottaService.terracottaKernelStatus.contains("未集成")
+                && TerracottaService.easyTierStatus.contains("未集成"),
+            "\(TerracottaFailure.allCases.count) 类失败"
+        )
+
+        // 12.7 第三方联机开关的配置 JSON 兼容（旧 JSON 缺字段 → nil）
+        var legacyConfig = AppConfiguration.standard
+        legacyConfig.thirdPartyMultiplayerEnabled = nil
+        let legacyConfigData = (try? JSONEncoder().encode(legacyConfig)) ?? Data()
+        let legacyConfigDecoded = try? JSONDecoder().decode(AppConfiguration.self, from: legacyConfigData)
+        check(
+            "旧配置 JSON（无第三方联机开关字段）可解码为 nil",
+            legacyConfigDecoded != nil && legacyConfigDecoded?.thirdPartyMultiplayerEnabled == nil,
+            legacyConfigDecoded == nil ? "解码失败" : "thirdPartyMultiplayerEnabled=nil"
+        )
+        var enabledConfig = AppConfiguration.standard
+        enabledConfig.thirdPartyMultiplayerEnabled = true
+        let enabledConfigData = (try? JSONEncoder().encode(enabledConfig)) ?? Data()
+        let enabledConfigDecoded = try? JSONDecoder().decode(AppConfiguration.self, from: enabledConfigData)
+        check(
+            "第三方联机开关 JSON 往返为 true",
+            enabledConfigDecoded?.thirdPartyMultiplayerEnabled == true,
+            "true"
+        )
+
+        // 12.8 联机日志合并与尾部截断（导出联机日志）
+        check(
+            "联机日志合并：两段皆空返回 nil，有内容则含对应分段标题",
+            MultiplayerLogService.composeLog(launcherTail: nil, events: nil) == nil
+                && (MultiplayerLogService.composeLog(launcherTail: "launcher-line", events: nil)?.contains("[launcher.log 尾部]") ?? false)
+                && (MultiplayerLogService.composeLog(launcherTail: nil, events: "event-line")?.contains("[联机操作记录]") ?? false),
+            "composeLog"
+        )
+        let tailSource = Data((1...10).map { "line\($0)" }.joined(separator: "\n").utf8)
+        let tailResult = MultiplayerLogService.tailText(from: tailSource, maxBytes: 32, maxLines: 3)
+        check(
+            "联机日志尾部：按字节/行数截断且保留末行",
+            tailResult?.contains("line10") ?? false,
+            tailResult ?? "nil"
+        )
+
         return results
     }
 }

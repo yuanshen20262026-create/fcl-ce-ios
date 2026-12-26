@@ -30,6 +30,10 @@ struct AppConfiguration: Codable, Hashable {
     var showSkinModel: Bool = true
     var fullscreenInput: Bool = false
 
+    /// v0.3.3（N-09）：第三方多人联机（陶瓦 Terracotta）总开关。
+    /// 可选类型 → 旧 `config.json` 缺该字段时解码为 nil（不破坏既有配置）。
+    var thirdPartyMultiplayerEnabled: Bool? = nil
+
     static let standard = AppConfiguration(
         activeProfileIdentifier: nil,
         activeAccountIdentifier: nil,

@@ -53,6 +53,18 @@ final class ConfigStore: ObservableObject {
         try save(next)
     }
 
+    /// 局部更新第三方多人联机（陶瓦）开关（N-09，v0.3.3）。
+    func updateThirdPartyMultiplayer(_ enabled: Bool) throws {
+        var next = configuration
+        next.thirdPartyMultiplayerEnabled = enabled
+        try save(next)
+    }
+
+    /// 第三方多人联机（陶瓦）开关当前值（缺省关闭）。
+    var isThirdPartyMultiplayerEnabled: Bool {
+        configuration.thirdPartyMultiplayerEnabled ?? false
+    }
+
     /// 以异步流方式观察配置变化（基于 @Published 的 Combine 订阅）。
     func observe() -> AsyncStream<AppConfiguration> {
         AsyncStream { continuation in
