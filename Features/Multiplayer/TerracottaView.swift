@@ -19,7 +19,7 @@ struct TerracottaView: View {
     用户须知
 
     Terracotta 是第三方开源免费软件，使用中如遇问题请通过相关渠道向开发者反馈。
-    Terracotta 使用 P2P 技术：连接成功后房间内玩家直连，不经过第三方服务器中转，最终联机体验主要取决于各参与者的网络状况。
+    iOS 特供兼容模式通过红石中继服务器转发流量（并非 P2P 直连，官方 Terracotta 的 P2P 技术未集成），仅 FCL-CE iOS 用户互通；联机体验取决于中继节点与各参与者网络状况。
     在整个多人联机过程中，你必须严格遵守所在国家或地区的全部法律法规。
     当前 iOS 版为「iOS 特供兼容模式」：不集成官方 Terracotta / EasyTier 内核，由纯 Swift 红石中继隧道承载开房与加入，仅支持 FCL-CE iOS 之间互通；非官方 Terracotta 协议，官方陶瓦网络不互通。
     """
@@ -28,7 +28,7 @@ struct TerracottaView: View {
         container.configStore.isThirdPartyMultiplayerEnabled
     }
 
-    /// 房主节点：优先取节点列表第一个，列表为空回退种子 hongshi.site。
+    /// 房主节点：取节点列表第一个；列表为空时不伪造种子，提示未选择节点并禁用创建。
     private var hostNode: RelayNode? {
         container.relayNodeStore.list().first
     }
@@ -38,7 +38,7 @@ struct TerracottaView: View {
             let name = node.displayName.isEmpty ? node.host : node.displayName
             return "\(name)（主机名 \(node.host)，中继 8080/8000）"
         }
-        return "hongshi.site（内置种子，中继 8080/8000）"
+        return "未选择节点（请先在「节点列表」刷新或添加节点）"
     }
 
     private var codeDecodeResult: Result<String, TerracottaCodeError>? {
@@ -138,7 +138,7 @@ struct TerracottaView: View {
             Button("开始创建房间") {
                 service.startHosting(node: hostNode, portText: portText)
             }
-            .disabled(!enabled || isDetectingPort)
+            .disabled(!enabled || isDetectingPort || hostNode == nil)
         } header: {
             Text("我要开房（房主）")
         } footer: {
@@ -250,13 +250,13 @@ struct TerracottaView: View {
 
     @ViewBuilder
     private func guestOKContent(address: String) -> some View {
-        Text("已连接房间").font(.headline)
+        Text("已连到房间地址").font(.headline)
         Text("房间地址：").font(.caption).foregroundStyle(.secondary)
         Text(address)
             .font(.body.monospaced())
             .onLongPressGesture { copyText(address, toast: "房间地址已复制到剪贴板") }
         Button("复制地址") { copyText(address, toast: "房间地址已复制到剪贴板") }
-        Text("请启动游戏，进入 Minecraft「多人游戏 → 直接连接」输入上方地址加入房主世界（房主需先对局域网开放；游戏本体运行仍需运行时）。")
+        Text("已连到房间地址；请启动游戏，在 Minecraft「多人游戏 → 直接连接」中输入下方地址加入房主世界（房主需先对局域网开放；游戏本体运行仍需运行时）。")
             .font(.caption2)
             .foregroundStyle(.secondary)
         Button("返回（不会影响其他玩家）") { service.backToWaiting() }

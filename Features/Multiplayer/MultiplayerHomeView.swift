@@ -48,7 +48,7 @@ struct MultiplayerHomeView: View {
                             try? container.configStore.updateThirdPartyMultiplayer(newValue)
                             MultiplayerLogService.shared.record("多人联机（第三方）开关：\(newValue ? "开启" : "关闭")")
                         }
-                    Text("启用即表示你承诺：在整个多人联机过程中严格遵守所在国家或地区的全部法律法规。Terracotta 为第三方开源免费软件，连接成功后房间内玩家 P2P 直连，不经过第三方服务器中转。")
+                    Text("启用即表示你承诺：在整个多人联机过程中严格遵守所在国家或地区的全部法律法规。Terracotta 是第三方开源免费软件。iOS 特供兼容模式通过红石中继服务器转发流量（并非 P2P 直连，官方 Terracotta 的 P2P 技术未集成），仅 FCL-CE iOS 用户互通；联机体验取决于中继节点与各参与者网络状况。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } header: {

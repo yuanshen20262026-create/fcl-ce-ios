@@ -68,7 +68,7 @@ enum TerracottaState: Equatable {
         case .guestConnecting:
             return "正在加入房间"
         case .guestOK:
-            return "已加入房间"
+            return "已连到房间地址"
         case .exception:
             return "连接已断开"
         }
@@ -109,7 +109,7 @@ final class TerracottaService: ObservableObject {
     static let guestProbeTimeoutSeconds: Double = 4.0
 
     @Published private(set) var state: TerracottaState = .waiting
-    /// 房主公网地址（`.hostOK` 时展示，供好友直连）。
+    /// 房主公网地址（`.hostOK` 时展示，供好友输入连接）。
     @Published private(set) var hostAddress: String = ""
     /// 最近一次失败的详细人话说明（邀请码原因 / 协议诊断）。
     @Published private(set) var lastFailureDetail: String = ""
@@ -377,7 +377,7 @@ final class TerracottaService: ObservableObject {
                 guard let self = self, self.guestToken == token else { return }
                 if reachable {
                     self.lastFailureDetail = ""
-                    self.transition(.guestOK(address: address), log: "陶瓦：已连接房间 \(address)")
+                    self.transition(.guestOK(address: address), log: "陶瓦：已连到房间地址 \(address)（TCP 探测可达）")
                 } else {
                     self.lastFailureDetail = "无法连接房间地址 \(address)：\(Int(Self.guestProbeTimeoutSeconds)) 秒内未建立 TCP 连接（房主可能已关闭房间或网络不通）"
                     self.transition(.exception(.pingHostFail), log: "陶瓦：加入失败（无法连接 \(address)）")

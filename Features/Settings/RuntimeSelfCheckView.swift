@@ -66,17 +66,17 @@ struct RuntimeSelfCheckView: View {
 
     // MARK: - v0.3.0 移植自检（纯函数断言）
 
-    /// 把 v0.3.0~v0.3.3 纯函数断言直接展示出来：UI 缩放六档映射、摇杆疾跑阈值/键值、
+    /// 把 v0.3.0~v0.3.3.1 纯函数断言直接展示出来：UI 缩放六档映射、摇杆疾跑阈值/键值、
     /// 旧布局与分享码兼容、快照回退、诊断报告、模组清单解析、Java 推荐、世界 level.dat 解析、
     /// gzip/NBT 往返、游戏规则逻辑与写回保序、资源包/光影扫描判定、渲染器兼容规则、日志尾部增量、Keychain JSON、
-    /// 红石节点规范化/官方 JSON 解析回退/延迟排序/迁移、隧道启动参数与诚实降级、公网地址解析与失败诊断、
-    /// 端口候选、陶瓦邀请码格式与状态机、第三方联机开关 JSON 兼容、联机日志合并与尾部截断。
+    /// 红石节点规范化/官方 JSON 解析回退/延迟排序/迁移、红石隧道协议与真实状态、公网地址解析与失败诊断、
+    /// 端口候选、陶瓦特供邀请码/状态机/元数据、第三方联机开关 JSON 兼容、联机日志合并与尾部截断。
     /// 断言全部为确定性纯函数，无外部依赖，不触发任何网络、Keychain 或运行时调用。
     private var portingSelfCheckCard: some View {
         let assertions = PortingSelfCheck.assertions()
         let passed = assertions.filter { $0.passed }.count
         return VStack(alignment: .leading, spacing: 8) {
-            Label("v0.3.3 移植自检（红石节点/隧道降级 / 地址解析与诊断 / 端口候选 / 陶瓦状态机 / 联机日志）", systemImage: "checkmark.seal")
+            Label("v0.3.3.1 移植自检（红石隧道协议 / 联机房间码 / 地址解析与诊断 / 端口候选 / 陶瓦特供状态机 / 联机日志）", systemImage: "checkmark.seal")
                 .font(.headline)
             Text("\(passed)/\(assertions.count) 通过")
                 .font(.subheadline.bold())

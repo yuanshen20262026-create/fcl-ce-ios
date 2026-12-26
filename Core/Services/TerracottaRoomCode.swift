@@ -3,7 +3,7 @@ import Foundation
 /// iOS 特供陶瓦兼容模式邀请码（纯 Foundation，自带 CRC32，不使用 GzipCodec）。
 ///
 /// 格式：`FCLI1-<base64url(无填充) 的 "host:port" UTF-8>-<4 位大写十六进制校验>`
-/// 校验 = `CRC32("FCLI1:" + payload)` 取低 16 位（`%04X`）。
+/// 校验 = `CRC32("FCLI1-" + payload)` 取低 16 位（`%04X`）；其中 payload 为 base64url(无填充) 的 `"host:port"`，前缀 `FCLI1-` 参与校验。
 /// 注意：这是 FCL-CE iOS 特供房间码（红石中继承载），**不是**官方 Terracotta / EasyTier 邀请码，
 /// 官方陶瓦网络与本格式不互通。
 enum TerracottaCodeError: Error, Equatable {

@@ -1,8 +1,8 @@
 import Foundation
 import Network
 
-/// 联机：节点 TCP 测速排序、局域网开房、隧道启停、人话诊断（N-01~N-09）。
-/// 中继连通性为 spike 项（R10），本批次只做框架与降级提示。
+/// 联机：节点 TCP 测速排序、局域网开房、隧道状态提示、人话诊断（N-01~N-09）。
+/// 红石中继隧道由纯 Swift 主机侧协议实现（见 `HongshiTunnelEngine`），实际启停入口在红石联机页。
 final class MultiplayerService {
     static let shared = MultiplayerService()
 
@@ -85,9 +85,9 @@ final class MultiplayerService {
         ))
     }
 
-    /// 隧道启停（N-05/N-07）：spike 项，明确降级。
+    /// 隧道状态提示（N-05/N-07）：红石隧道已由纯 Swift 主机侧协议实现，实际启停见红石联机页。
     func tunnelStatus() -> String {
-        "中继隧道为 spike 项（R10），当前仅支持局域网配置；连通性待真机验证。"
+        "红石中继隧道由纯 Swift 实现（节点主机 8080 控制 / 8000 数据 → 本机游戏端口），请在「红石联机」页启停；公网节点现场连通与真实游戏加入待真机验证。"
     }
 
     /// 失败人话化诊断（N-06）。
