@@ -2,13 +2,13 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v0.3.4 R1（对应 IPA `0.3.4` / 构建 `36`） |
+| 版本 | v0.3.5 R2.1（对应 IPA `0.3.5` / 构建 `37`；内置资产清单自 v0.3.4 R1 起未变） |
 | 日期 | 2026-12-26 |
 | 适用范围 | 随 IPA 内置到 `FCL-CE.app/Runtime/` 的 12 项第三方运行时资产（4 JRE + 3 LWJGL + 5 渲染器组件） |
 | 事实来源 | `.github/workflows/build-ios.yml`（下载/解压/清理/manifest/打包后校验）与 `Runtime/EmbeddedRuntimeInventory.swift`（静态清单与只读清点）；本文件与该两处一致，**不含任何臆造值** |
 | 二进制托管 | 仓库不存二进制。全部资产由 CI 按固定 URL + 固定 SHA-256 下载、校验、解压后注入 IPA |
 
-> **一句话结论**：R1 只做「把运行时资产按固定校验值打进 IPA」。JLI 启动链、图形转译桥、输入注入桥、真实 `.minecraft` 安装都**没有接通**——本版**不能进游戏**，也**未在任何真机验证**。
+> **一句话结论**：R1 把运行时资产按固定校验值打进 IPA；v0.3.5 R2.1 起**内置 JRE 已进入可执行的 JNI/JLI 自检链路**（用户触发自检才会 `dlopen` 内置 `libjli`/`libjvm`，含最小主类 `fclce.Bootstrap`，单进程一次，**未真机验证**：模拟器/无 JIT 会失败，真机需侧载并开启 JIT/TX）。但**游戏启动、图形转译桥、输入注入桥、真实 `.minecraft` 安装仍未接通**——本版**不能进游戏**，也**未在任何真机验证**。
 
 ---
 
@@ -99,7 +99,7 @@ FCL-CE.app/
     │   ├── libEGL.framework/{Info.plist, libEGL}
     │   └── libGLESv2.framework/{Info.plist, libGLESv2}
     ├── licenses/                            # 8 个 docs/runtime-assets + THIRD_PARTY_NOTICES.md + RUNTIME_ASSETS.md
-    └── runtime-manifest.json                # schemaVersion=1，release="v0.3.4-R1"
+    └── runtime-manifest.json                # schemaVersion=1，release="v0.3.5-R2.1"
 ```
 
 `runtime-manifest.json` 结构（由 CI 的 python3 脚本生成）：
@@ -107,8 +107,8 @@ FCL-CE.app/
 ```json
 {
   "schemaVersion": 1,
-  "release": "v0.3.4-R1",
-  "note": "R1 仅完成资产随 IPA 内置；JLI 启动与图形/输入桥尚未接通，不能进游戏、未真机验证。",
+  "release": "v0.3.5-R2.1",
+  "note": "R1 完成资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；游戏启动/图形/输入桥未接通，未真机验证，本版仍不能进游戏。",
   "assets": [
     { "id": "jre8", "version": "8u472", "relativePath": "java_runtimes/java-8-openjdk",
       "sha256": "0fae0b3a…", "fileCount": 0, "totalBytes": 0 }
@@ -161,7 +161,19 @@ FCL-CE.app/
 | 13.3 | `libjli` 路径（jre8 用 `lib/jli`，17/21/25 用 `lib`）与 `expectedJavaVersion` = `[1.8.0_472, 17.0.20, 21.0.8, 25.0.4]` |
 | 13.4 | `parseRelease` 解析 `KEY="VALUE"`、无引号值，忽略注释与空行（样例解析结果恰好 3 个键） |
 
-> 断言总数：**175 条**（成功路径实执行口径：`UIScale` 11 + `PortingSelfCheck` 164；`PortingSelfCheck` 共 172 个 `check(` 调用点，其中 8 个失败兜底分支正常不执行）。
+> 断言总数：**186 条**（成功路径实执行口径：`UIScale` 11 + `PortingSelfCheck` 175；`PortingSelfCheck` 共 183 个 `check(` 调用点，其中 8 个失败兜底分支正常不执行；其中 v0.3.5 R2.1 第 14 节新增 11 条：BundledJavaRuntime 元数据/部署计划/JLI 与 JVM 参数/JLI 错误模型/输出解析/结果模型）。
+
+### 4.4 JLI 最小自检主类（`fclce.Bootstrap`）源码位置与编译
+
+- 源码：`Tools/jli-selfcheck/Bootstrap.java`（仓库保留源码，**不进 app 包**——`Tools/` 不被 `project.yml` 任何 target 引用）。
+- 编译产物：`Resources/JliSelfCheck/fclce/Bootstrap.class`（Java 8 字节码，major version 52），由 `project.yml` 以 `folder` 引用拷入 `FCL-CE.app/JliSelfCheck/`；该目录下**只含** `fclce/Bootstrap.class`（不再拷入 `.java` 源码）。
+- 重新编译命令（在仓库根目录执行，需 JDK 8 或更高版本的 `javac` 支持 `--release 8`）：
+
+```bash
+javac --release 8 -d Resources/JliSelfCheck Tools/jli-selfcheck/Bootstrap.java
+```
+
+- CI 打包后校验（`Verify embedded runtime in IPA payload`）断言 `$APP/JliSelfCheck/fclce/Bootstrap.class` 存在且非空并打印字节数；不校验源码是否随包（源码不进包属预期）。
 
 ---
 
@@ -179,8 +191,8 @@ FCL-CE.app/
 
 **没做到（本版不能进游戏）**：
 
-1. **JLI 启动链未接通**：`libjli.dylib` 只是躺在包里，没有 `JLI_Launch` / `JLI_CreateJavaVM` 调用路径；`JvmLauncher` 走的是 JNI 自检式静态探测，`RuntimeBridge.start()` 恒失败、`status()` 恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 恒 `false`，`RuntimeUnavailability.notIntegrated` 文案已如实更新为「JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通」。
-2. **图形桥未接通**：`RendererPolicy` 的转译链 `integrated` 仍为 `.notIntegrated`（仅把 `anyBinaryBundled` 如实改为 `true`）；GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virgl 的**任何符号都没有被 `dlopen` / `dlsym`**；M4 的立方体自检是纯 Metal 代码路径，与「游戏画面」无关（非 MC 方块 / 非游戏画面）。
+1. **JLI 最小自检链路已实现（R2.1），但游戏启动链未接通且未真机验证**：v0.3.5 R2.1 起 `JliLauncher` 会对内置 `libjli.dylib` 执行 `dlopen(RTLD_NOW | RTLD_GLOBAL)` + `dlsym("JLI_Launch")` 并以最小主类 `fclce.Bootstrap` 启动（stdout/stderr 重定向临时文件、单进程仅一次）；`JvmLauncher` 的 JNI 自检改为使用内置 `Runtime/java_runtimes/java-*-openjdk` 部署计划并追加 `-Djava.home`。**以上均为代码路径，未真机验证**：模拟器/无 JIT 环境会失败，真机需侧载（TrollStore/StikDebug）并开启 JIT/TX；`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 仍恒 `false`，游戏启动、图形桥、输入桥未接通，本版仍不能进游戏。
+2. **图形桥未接通**：`RendererPolicy` 的转译链 `integrated` 仍为 `.notIntegrated`（仅把 `anyBinaryBundled` 如实改为 `true`）；GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virgl 的**任何符号都没有被 `dlopen` / `dlsym`**（R2.1 的 `dlopen` 只发生在用户触发的内置 JRE 自检链路，不涉及图形库）；M4 的立方体自检是纯 Metal 代码路径，与「游戏画面」无关（非 MC 方块 / 非游戏画面）。
 3. **输入桥未接通**：`InputBridge` 只有事件分发管线与契约映射，`DisplayInputForwardingContract.injectionStatus` 仍为未注入，`injectionEnabled=false`。
 4. **真实 `.minecraft` 安装未接通**：`MinecraftDirectoryLayout` / `VersionJsonLoader` / `ClasspathBuilder` / `AssetIndexLoader` 都是纯函数与样例数据；版本安装链路本身仍是占位（V-03/V-04 缺口），没有真的装出过一个可启动版本。
 5. **未真机验证**：本开发环境为 Linux，无 macOS / Xcode / iOS SDK，**IPA 未在本地编译**，R1 的全部结论都来自「代码 + CI 工作流」层面；`FCL-CE.entitlements` 新增的 `com.apple.developer.kernel.extended-virtual-addressing` 与 `com.apple.developer.kernel.increased-memory-limit` 是否被侧载环境内核接受、JVM 是否能真的申请到堆，都**未在真机验证**。
@@ -210,8 +222,9 @@ sed -n 335,490p .github/workflows/build-ios.yml    # 打包后校验（JRE / LWJ
 # 2) 看 App 侧静态清单与只读清点
 cat Runtime/EmbeddedRuntimeInventory.swift
 
-# 3) 看自检断言（第 13 节 4 条）
+# 3) 看自检断言（第 13 节 4 条 + R2.1 第 14 节 11 条）
 grep -n "13\." Core/Utils/PortingSelfCheck.swift
+grep -n "14\." Core/Utils/PortingSelfCheck.swift
 ```
 
 > 本文档与 `docs/THIRD_PARTY_NOTICES.md`、`docs/legal-openjdk-review.md`（末节「v0.3.4 R1 变更记录」）、`docs/ios-parity-checklist.md` §17.5 口径一致；任何一项变更（新增/替换资产、改 SHA-256、接通 JLI/图形/输入桥）都必须同步更新这四处。

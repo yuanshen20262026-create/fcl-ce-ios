@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// 运行时状态机；v0.3.4 R1 仅完成资产内置，status 仍停留 notIntegrated，JLI 启动与真机字节码执行属后续工作。
+/// 运行时状态机；v0.3.5 R2.1 内置 JRE 已进入 JNI/JLI 自检链路（未真机验证），status 仍停留 notIntegrated。
 enum RuntimeStatus: String {
     case idle
     case starting
@@ -23,7 +23,7 @@ enum RuntimeUnavailability: String {
     var reason: String {
         switch self {
         case .notIntegrated:
-            return "游戏运行时尚未集成：JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通，本版仍不能进游戏"
+            return "游戏运行时尚未集成：内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏"
         case .jitUnavailable:
             return "JIT 不可用，需 TrollStore 或外接电脑 JIT"
         case .graphicsUnsupported:
@@ -31,7 +31,7 @@ enum RuntimeUnavailability: String {
         case .inputBridgePending:
             return "输入桥接尚未接通：事件分发管线可用，未注入游戏"
         case .jvmNotIntegrated:
-            return "JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；本版仍不能进游戏、未真机验证"
+            return "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏"
         }
     }
 }
@@ -89,24 +89,41 @@ final class RuntimeBridge: RuntimeBridging {
 
     // MARK: - JNI 链路探测与自检
 
-    /// 构造最小自检请求：部署根来自 `JreAssetCatalog`，JVM 参数复用 `LaunchService.assembleJvmArguments` 的确定性拼装。
-    /// `accessToken` 传空串；诊断参数仅含 `-Dfclce.hasToken`，绝不写入令牌明文。
-    func defaultJniSelfCheckRequest(verifyArchiveSHA256: Bool = false) -> JniLaunchRequest {
+    /// 构造最小自检请求（v0.3.5 R2.1）：部署根来自 `BundledJavaRuntimeCatalog.deploymentPlan(for:)`（IPA 内置
+    /// `Runtime/java_runtimes/java-<major>-openjdk`），JVM 参数复用 `LaunchService.assembleJvmArguments` 后
+    /// 追加 `-Djava.home=<内置 JRE 根>`。`accessToken` 传空串；绝不写入令牌明文。
+    func defaultJniSelfCheckRequest(
+        javaMajor: BundledJavaMajor = .default,
+        verifyArchiveSHA256: Bool = false
+    ) -> JniLaunchRequest {
+        let plan = BundledJavaRuntimeCatalog.deploymentPlan(for: javaMajor)
+        let arguments = BundledJavaRuntimeCatalog.jvmArguments(
+            baseline: Self.minimalSelfCheckArguments(),
+            javaHome: plan.extractedRoot.path,
+            classpath: nil,
+            mainClass: nil
+        )
         return JniLaunchRequest(
-            deploymentPlan: JreAssetCatalog.deploymentPlan(for: JreAssetCatalog.defaultAsset),
-            jvmArguments: Self.minimalSelfCheckArguments(),
+            deploymentPlan: plan,
+            jvmArguments: arguments,
             mode: .bootstrapVersionAndHello,
             helloMessage: "FCL-CE JNI bootstrap OK",
             verifyArchiveSHA256: verifyArchiveSHA256
         )
     }
 
-    /// 静态链路探测：只检查 ABI 布局、关键 dylib 路径与参数数量；不 dlopen、不创建 JVM。
+    /// 静态链路探测：只检查 ABI 布局、内置 JRE 关键 dylib 路径与参数数量；不 dlopen、不创建 JVM。
     /// 返回值 `outcome` 恒为 `.failed(.deviceVerificationRequired / .jreNotDeployed / .invalidAbiLayout)`，
     /// 绝不会更新 `lastVerifiedJniResult`。
-    func probeJniChain() -> JniLaunchResult {
-        let plan = JreAssetCatalog.deploymentPlan(for: JreAssetCatalog.defaultAsset)
-        return JvmLauncher.shared.probeChain(plan: plan, arguments: Self.minimalSelfCheckArguments())
+    func probeJniChain(javaMajor: BundledJavaMajor = .default) -> JniLaunchResult {
+        let plan = BundledJavaRuntimeCatalog.deploymentPlan(for: javaMajor)
+        let arguments = BundledJavaRuntimeCatalog.jvmArguments(
+            baseline: Self.minimalSelfCheckArguments(),
+            javaHome: plan.extractedRoot.path,
+            classpath: nil,
+            mainClass: nil
+        )
+        return JvmLauncher.shared.probeChain(plan: plan, arguments: arguments)
     }
 
     /// 同步执行真实 JNI 自检（供设计契约兼容）；仅当 `.succeeded` 时缓存真机证据。
@@ -126,6 +143,22 @@ final class RuntimeBridge: RuntimeBridging {
             guard let self = self else { return }
             self.cacheJniResult(result)
             Logging.structured("JNI 自检完成", fields: result.logFields())
+            completion(result)
+        }
+    }
+
+    /// JLI 最小主类自检（v0.3.5 R2.1）：转发到 `JliLauncher.shared` 的 `JLI_Launch` 链路，
+    /// 仅写结构化日志（字段含 javaMajor / outcome / returnCode），**不**更新 `lastVerifiedJniResult`，
+    /// 也不改变 `start()` / `status()` / `isGameRuntimeReady()` 语义；未真机验证。
+    func runJliBootstrapSelfCheck(
+        javaMajor: BundledJavaMajor = .default,
+        completion: @escaping (JliSelfCheckResult) -> Void
+    ) {
+        JliLauncher.shared.runBootstrapSelfCheck(major: javaMajor) { result in
+            var fields = result.logFields()
+            fields["javaMajor"] = "\(javaMajor.rawValue)"
+            fields["returnCode"] = result.returnCode.map { "\($0)" } ?? "nil"
+            Logging.structured("JLI 最小主类自检完成", fields: fields)
             completion(result)
         }
     }
@@ -219,7 +252,7 @@ final class RuntimeBridge: RuntimeBridging {
                 return (.failedOnDevice(failure.reason), failure.reason)
             }
         }
-        return (.codeReadyUnverified, "JRE 已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏")
+        return (.codeReadyUnverified, "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏")
     }
 
     /// 聚合三路真实探测与 JNI 证据，生成能力快照。
@@ -247,8 +280,8 @@ final class RuntimeBridge: RuntimeBridging {
             graphicsDetail: graphicsProbe.summary(),
             inputDetail: "\(inputSnapshot.summary())（仅事件分发管线，未注入游戏）",
             jniDetail: jniDetail,
-            displayDetail: "\(m4Proposal.summary())；转译链=\(m4Chain.summary())；渲染库已随包内置（R1）但转译桥未接通；M4 几何自检，非游戏画面 / 非 MC 方块",
-            minecraftDetail: "\(m5Layout.layoutLines().first ?? ".minecraft")；JRE/渲染库已随包内置（R1），但 JLI 启动与图形/输入桥尚未接通；代码链路已实现、未真机验证；样例数据，非真实 .minecraft",
+            displayDetail: "\(m4Proposal.summary())；转译链=\(m4Chain.summary())；渲染库已随包内置（R1）但转译桥未接通；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；M4 几何自检，非游戏画面 / 非 MC 方块",
+            minecraftDetail: "\(m5Layout.layoutLines().first ?? ".minecraft")；内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通；代码链路已实现、未真机验证；样例数据，非真实 .minecraft",
             probedAt: Date()
         )
     }

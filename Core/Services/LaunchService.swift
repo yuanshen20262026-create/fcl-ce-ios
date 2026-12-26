@@ -197,7 +197,7 @@ final class LaunchService {
         if authRedactionCount > 0 {
             warnings.append("\(authRedactionCount) 处认证占位符已替换为 <REDACTED_AT_LAUNCH>，绝不写令牌明文")
         }
-        warnings.append("JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏")
+        warnings.append("内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），但游戏启动/图形/输入桥未接通；本版仍不能进游戏")
 
         return LaunchPreview(
             jvmArguments: jvmArguments,

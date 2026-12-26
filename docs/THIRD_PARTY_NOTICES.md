@@ -1,12 +1,12 @@
 # 第三方声明（THIRD_PARTY_NOTICES）
 
-## 当前版本（v0.3.4 R1，2026-12-26）
+## 当前版本（v0.3.5 R2.1，2026-12-26）
 
 **v0.3.4 R1 起，IPA 内已随包内置 12 项第三方运行时资产（4 套 JRE + 3 套 LWJGL + 5 类渲染库）。** 二进制不在仓库中，由 CI 按固定 URL + 固定 SHA-256 下载、校验、解压后注入 `FCL-CE.app/Runtime/`；逐项清单、落点、校验值与 CI 校验项见 **`docs/RUNTIME_ASSETS.md`**（随包落盘副本：`Runtime/licenses/RUNTIME_ASSETS.md`）。
 
 - 随包落点：`Runtime/java_runtimes/java-{8,17,21,25}-openjdk/`（OpenJDK 派生 JRE，含 `libjvm.dylib` 与 `libjli.dylib`）、`Runtime/lwjgl/{3.3.3,3.3.6,3.4.1}/`（`lwjgl-<ver>.jar` + `natives/*.dylib`）、`Runtime/renderers/`（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）、`Runtime/licenses/`、`Runtime/runtime-manifest.json`。解压后合计约 500MB 量级。
-- **R1 只完成打包**：不 `dlopen` 任何真实 GL4ES / MetalANGLE / MoltenVK / LWJGL / `libjvm` / `libjli`；JLI 启动链、图形转译桥、输入注入桥均未接通；`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 仍恒 `false`。**本版不能进游戏、未在任何真机验证。**
-- `Runtime/Vendor/**` 仍只有五类组件的规范骨架（`README.md` / `VERSION` / `NOTICE`），**仓库内不含任何第三方二进制或源码**；实际二进制由 CI 注入到 `Runtime/`，不入库。
+- **R2.1（v0.3.5）起内置 JRE 进入自检链路**：仅用户主动触发的自检代码路径会 `dlopen` 内置 `libjli.dylib` / `libjvm.dylib`（`JLI_Launch` → `fclce.Bootstrap` 与 JNI 字节码自检，均为代码路径、**未真机验证**）；**游戏启动、图形转译桥、输入注入桥仍未接通**，`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 仍恒 `false`，图形库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virgl）与 LWJGL 仍未被 `dlopen`。**本版仍不能进游戏、未在任何真机验证。**
+- `Runtime/Vendor/**` 仍只有五类组件的规范骨架（`README.md` / `VERSION` / `NOTICE`），**仓库内不含任何第三方二进制或源码**；实际二进制由 CI 注入到 `Runtime/`，不入库。R2.1 随包新增的 `Resources/JliSelfCheck/fclce/Bootstrap.class` 与源码 `Tools/jli-selfcheck/Bootstrap.java`（不进 app 包）为本项目原创 Java 8 自检主类（非第三方组件）。
 - 使用的 Foundation / SwiftUI / Combine / UIKit / QuartzCore / CryptoKit / Metal / Network / SceneKit / Compression / AuthenticationServices / os.log 均为 Apple 系统框架，随 SDK 提供，不属于需要在此列举的第三方分发组件。
 
 ### v0.3.4 R1 内置第三方资产登记（12 项）

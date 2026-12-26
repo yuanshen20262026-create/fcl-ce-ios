@@ -1,14 +1,14 @@
-# FCL-CE iOS 移植清单（v0.3.4）
+# FCL-CE iOS 移植清单（v0.3.5）
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.3.4（对应 IPA 0.3.4 / 构建 36）；上一版 v0.3.3.1（IPA 0.3.3.1 / 构建 35） |
+| 文档版本 | v0.3.5（对应 IPA 0.3.5 / 构建 37）；上一版 v0.3.4 R1（IPA 0.3.4 / 构建 36） |
 | 日期 | 2026-12-26 |
 | 适用代码 | `/workspace/FCL-iOS`（Swift 5.9，最低 iOS 15.0，GPL-3.0，洁净室原创启动器层） |
 | 对齐基线 | `docs/ios-feature-parity-prd.md` 的 13 个功能域、151 项编号（L/V/D/M/W/B/R/SH/P/A/S/N/T） |
 | 状态依据 | **逐项按当前代码事实判定**（读文件 / grep 确认路径），不照抄 PRD 的「可实现性」列 |
-| 本轮范围 | **v0.3.4 R1「内置运行时资产」**：4 套 JRE（8/17/21/25）+ 3 套 LWJGL（3.3.3/3.3.6/3.4.1）+ 5 类渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）共 12 项，由 CI 按固定 SHA-256 下载校验后注入 IPA 的 `Runtime/`；新增 `Runtime/EmbeddedRuntimeInventory.swift`（清单 + 只读清点）；自检页新增「内置运行时资产」卡片；`FCL-CE.entitlements` 新增 `extended-virtual-addressing` / `increased-memory-limit`；CI 新增下载校验与打包后校验（`JAVA_VERSION` / `libjvm` / `libjli` / jar 与 natives / 渲染器文件 / arm64 / 无 Lucida）；新增 `docs/RUNTIME_ASSETS.md`；断言 +4（合计 175）。**R1 只完成打包：JLI 启动、图形转译桥、输入注入桥均未接通，本版不能进游戏、未真机验证。** |
-| 本轮修订 | 2026-12-26 文档收口：新增 `docs/RUNTIME_ASSETS.md`；`docs/THIRD_PARTY_NOTICES.md` 由「未打包任何第三方二进制」改为「R1 起已内置 12 项」并登记版本/来源/许可/落点；`docs/legal-openjdk-review.md` 追加「v0.3.4 R1 变更记录」（用户明确决定覆盖 Gate 1.5，风险未消除）；`README.md` / `docs/BUILD_IPA.md` / `docs/DISTRIBUTION.md` / `Resources/Disclaimers/NON_OFFICIAL.md` / `Runtime/README.md` / `Runtime/Vendor/README.md` / `Runtime/Vendor/JRE/README.md` 同步当前状态；本清单新增 §17.5，断言口径改为 175；**功能统计口径不变（151 项：✅76 / 🟡57 / ⚠️13 / ❌5），R1 不改变任何 PRD 编号的可玩性状态** |
+| 本轮范围 | **v0.3.5 R2.1「内置 JRE 进入 JNI/JLI 自检链路」**：新增 `Runtime/BundledJavaRuntime.swift`（`BundledJavaMajor` 8/17/21/25、内置部署计划 `bundled-java-<major>`、JVM/JLI 参数纯函数）与 `Runtime/JliLauncher.swift`（`dlopen(libjli, RTLD_GLOBAL)` → `JLI_Launch` → 最小主类 `fclce.Bootstrap`，stdout/stderr 重定向、单进程仅一次、7 类诚实错误）；新增 `Resources/JliSelfCheck/fclce/Bootstrap.class`（Java 8，major version 52；源码在 `Tools/jli-selfcheck/Bootstrap.java`，不进 app 包）并由 `project.yml` 以 `folder` 引用拷入 `FCL-CE.app/JliSelfCheck/`；`RuntimeBridge` 的 `defaultJniSelfCheckRequest(javaMajor:)` / `probeJniChain(javaMajor:)` 改用内置 JRE 部署计划与 `-Djava.home`，新增 `runJliBootstrapSelfCheck(javaMajor:completion:)`（仅日志，不改 `lastVerifiedJniResult` / `start()` / `status()` / `isGameRuntimeReady()`）；自检页新增「内置 JRE 启动自检（R2.1）」卡片；CI 打包后校验新增 `$APP/JliSelfCheck/fclce/Bootstrap.class` 存在且非空断言并打印大小；`App/Info.plist` 0.3.5 / 37；断言 +11（合计 186）。**本版仍不能进游戏、未真机验证：游戏启动/图形转译桥/输入注入桥未接通，模拟器/无 JIT 环境自检会失败。** |
+| 本轮修订 | 2026-12-26 文档收口：新增 §17.6（v0.3.5 R2.1 内置 JRE 自检链路）；`README.md` / `docs/BUILD_IPA.md` / `docs/DISTRIBUTION.md` / `docs/RUNTIME_ASSETS.md` / `docs/THIRD_PARTY_NOTICES.md` / `Resources/Disclaimers/NON_OFFICIAL.md` / `Runtime/README.md` / `Runtime/Vendor/JRE/README.md` 同步当前状态（JLI 最小启动链路已实现（R2.1）、未真机验证；游戏启动/图形桥/输入桥未接通，本版仍不能进游戏）；本清单 §18 断言口径改为 **186**；**功能统计口径不变（151 项：✅76 / 🟡57 / ⚠️13 / ❌5），R2.1 不改变任何 PRD 编号的可玩性状态** |
 | 合规声明 | 社区非官方版，与 FCL-Team 官方无关；保留 FCL-Team 署名。官方地址：<https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5>。**v0.3.4 R1 起 IPA 内已含第三方二进制；OpenJDK GPL-2.0-only 与 GPL-3.0 兼容风险未消除、GPLv2 §3 义务未落实，仅侧载，详见 `docs/legal-openjdk-review.md` 第六节。** |
 
 ## 0. 状态图例
@@ -276,7 +276,7 @@
 |---|---|---|---|
 | 版本号 0.3.4 / 36 | S-16 | `App/Info.plist` | ✅ 版本号与构建号递增（`0.3.3.1 / 35` → `0.3.4 / 36`） |
 | 内置运行时资产（12 项） | 跨域（运行时基础设施；为 L-01 与 SH-04/SH-09/SH-10/SH-11 的前置条件，但不改变这些项的状态） | `.github/workflows/build-ios.yml` | ✅ CI 按固定 URL + 固定 SHA-256 下载并校验 19 次拉取（4 JRE + 3 LWJGL jar + 3 LWJGL natives + 9 渲染器文件），解压到 `runtime-build/runtime/`，打包时整体拷入 `FCL-CE.app/Runtime/`；逐项校验值与落点见 `docs/RUNTIME_ASSETS.md`。**边界：只打包，不加载**——不 `dlopen` 任何 `libjvm`/`libjli`/GL4ES/MetalANGLE/MoltenVK/OSMesa/virgl/LWJGL 符号 |
-| 资产静态清单与只读清点 | 跨域 | `Runtime/EmbeddedRuntimeInventory.swift`（新增）、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ `EmbeddedRuntimeCatalog` 恰好 12 项（4 JRE + 3 LWJGL + 5 渲染器），含 id / 版本 / 许可证 / 类别 / 落点 / 必备路径 / 来源 URL；`EmbeddedRuntimeInventoryInspector.inspect()` 递归统计文件数与字节数、校验必备路径、解析 JRE `release` 的 `JAVA_VERSION` 并判定一致性；**只读，不 dlopen、不启动任何进程**；自检页新增「内置运行时资产」卡片（仅在 `reloadAll` 刷新），诚实文案固定包含「未接通 JLI 启动与图形/输入桥，不能进游戏；未真机验证」 |
+| 资产静态清单与只读清点 | 跨域 | `Runtime/EmbeddedRuntimeInventory.swift`（新增）、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ `EmbeddedRuntimeCatalog` 恰好 12 项（4 JRE + 3 LWJGL + 5 渲染器），含 id / 版本 / 许可证 / 类别 / 落点 / 必备路径 / 来源 URL；`EmbeddedRuntimeInventoryInspector.inspect()` 递归统计文件数与字节数、校验必备路径、解析 JRE `release` 的 `JAVA_VERSION` 并判定一致性；**只读，不 dlopen、不启动任何进程**；自检页新增「内置运行时资产」卡片（仅在 `reloadAll` 刷新），诚实文案固定包含「未接通 JLI 启动与图形/输入桥，不能进游戏；未真机验证」（后续 R2.1 已接入最小 JLI 启动链路，见 §17.6） |
 | 渲染/输入/启动诚实文案同步 | 跨域 | `Runtime/RuntimeBridge.swift`、`Runtime/RuntimeCapability.swift`、`Runtime/RendererPolicy.swift`、`Runtime/DisplayBridge.swift`、`Runtime/JvmLauncher.swift`、`Runtime/JreAssetCatalog.swift`、`Core/Services/RendererCompatRules.swift`、`Core/Services/LaunchService.swift`、`Resources/Rules/renderer_compat.json` | ✅ 全部由「未打包任何二进制」改为「原生库已随包内置（R1），桥接未接通」；`GraphicsTranslationChain.anyBinaryBundled` 如实改为 `true`，但 `integrated` **仍为 `.notIntegrated`**、`DisplayBindingContract.integrationStatus` 仍 `.notIntegrated`、`InputBridge` 仍 `injectionEnabled=false`；`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`isGameRuntimeReady()` 仍恒 `false`（**能力位 ≠ 可运行，禁止静默成功**） |
 | 侧载 entitlement 扩展 | 跨域（JIT/JVM 前置） | `FCL-CE.entitlements` | ✅ 新增 `com.apple.developer.kernel.extended-virtual-addressing`、`com.apple.developer.kernel.increased-memory-limit`（JVM 需更大虚拟地址空间与内存上限）；不加 `no-sandbox` 等越权权限；**仅在侧载 / TrollStore + ad-hoc 签名下可能被内核接受，未真机验证** |
 | CI 打包后校验 | 跨域（CI） | `.github/workflows/build-ios.yml` | ✅ `Verify embedded runtime in IPA payload`：4 套 JRE 的 `release` `JAVA_VERSION` 一致性（`1.8.0_472` / `17.0.20` / `21.0.8` / `25.0.4`）+ `libjvm.dylib` + `libjli.dylib`（jre8 用 `lib/jli`，17/21/25 用 `lib`）+ 目录数恰好 4；3 套 LWJGL 的 jar + 4 个 natives；9 个渲染器文件；所有 Runtime Mach-O 仅 `arm64`/`arm64e` 且至少 1 个；`Lucida*.ttf` 必须为 0；`Runtime/**` 逐个 `ldid -S`；打印 `Runtime` 文件数/解压大小与 `Payload` 大小 |
@@ -374,7 +374,7 @@
 
 | 领域 | 待真机项 | 数量 | 说明 |
 |---|---|---:|---|
-| 启动 | L-01 | 1 | JVM 参数拼装已就绪；真实启动需 JIT/JRE/Metal 打通后由 `RuntimeBridge.start()` 承载 |
+| 启动 | L-01 | 1 | JVM 参数拼装已就绪；R2.1 起内置 JRE 进入 JNI/JLI 自检链路（未真机验证）；真实游戏启动仍待接通图形/输入桥后由 `RuntimeBridge.start()` 承载 |
 | 光影 | SH-04 / SH-09 / SH-10 / SH-11 | 4 | GL4ES/VirGL/Zink/Vulkan 后端执行、Vulkan 设备探测、自定义驱动加载、游戏内全屏/帧率 |
 | 设置 | S-18 / S-20 / S-23 | 3 | 游戏内菜单、输入桥接、放大镜/TTS |
 | 联机 | N-02 / N-07 | 2 | 局域网开房/加入（真实网络栈）；官方 alliance / EasyTier 中继未集成（iOS 特供兼容模式走红石中继，不使用 EasyTier） |
@@ -385,7 +385,7 @@
 
 > 另：模组加载执行（M-01 等）与 `level.dat` NBT 解析（W-01 等）虽在表中记为 🟡（启动器层数据/扫描能力缺口），其「真实生效」同样需真机运行时，但主状态按启动器层缺口计 🟡。
 
-> 结论：**本轮交付的是启动器层 + 已内置的运行时二进制（R1），云端 macOS 编译与打包后校验可验证；「进游戏」仍依赖接通 JLI 启动 + 图形桥 + 输入注入并真机验证，本清单不宣称可玩。**
+> 结论：**本轮交付的是启动器层 + 已内置的运行时二进制（R1）+ 内置 JRE 的 JNI/JLI 自检链路（R2.1，未真机验证），云端 macOS 编译与打包后校验可验证；「进游戏」仍依赖接通游戏启动 + 图形桥 + 输入注入并真机验证，本清单不宣称可玩。**
 
 ---
 
@@ -505,7 +505,7 @@ SHA-256 `b9d2291b8577c524b030f58e150614b36c2e99960012433c35f60c1789adbe38`；安
 
 | 能力点 | v0.3.4 R1 事实 | 对应 PRD 编号与状态 | 验证方式 / 诚实边界 |
 |---|---|---|---|
-| OpenJDK 派生 JRE 8/17/21/25 | 4 套 JRE 已随 IPA 内置到 `Runtime/java_runtimes/java-{8,17,21,25}-openjdk/`，含 `lib/server/libjvm.dylib` 与 `libjli.dylib`（jre8 在 `lib/jli/`，17/21/25 在 `lib/`）；CI 校验 `release` 的 `JAVA_VERSION` 与目录数恰好 4 | L-01 ⚠️（不变）；V-13 ✅ 不变（Java 推荐仍只按版本要求计算，不读内置 JRE） | 仅打包与清点：`Runtime/EmbeddedRuntimeInventory.swift` 只读统计 + 自检断言 13.1–13.4 + CI 打包后校验。**未接通 JLI 启动**（无 `JLI_Launch` / `JLI_CreateJavaVM` 调用路径），`JvmLauncher` 仍是 JNI 静态自检链，`RuntimeBridge.start()` 恒失败 |
+| OpenJDK 派生 JRE 8/17/21/25 | 4 套 JRE 已随 IPA 内置到 `Runtime/java_runtimes/java-{8,17,21,25}-openjdk/`，含 `lib/server/libjvm.dylib` 与 `libjli.dylib`（jre8 在 `lib/jli/`，17/21/25 在 `lib/`）；CI 校验 `release` 的 `JAVA_VERSION` 与目录数恰好 4 | L-01 ⚠️（不变）；V-13 ✅ 不变（Java 推荐仍只按版本要求计算，不读内置 JRE） | 仅打包与清点：`Runtime/EmbeddedRuntimeInventory.swift` 只读统计 + 自检断言 13.1–13.4 + CI 打包后校验。**未接通 JLI 启动**（无 `JLI_Launch` / `JLI_CreateJavaVM` 调用路径；后续 R2.1 已接入最小启动链路，见 §17.6），`JvmLauncher` 仍是 JNI 静态自检链，`RuntimeBridge.start()` 恒失败 |
 | LWJGL 3.3.3 / 3.3.6 / 3.4.1 | 3 套 jar + iOS natives（`liblwjgl` / `libglfw` / `liblwjgl_opengl` / `libopenal`）已内置到 `Runtime/lwjgl/<ver>/` | T-10 ⚠️（不变）、S-18 ⚠️（不变） | 仅打包：未加入任何 classpath，未 `dlopen`，`ClasspathBuilder` 仍只用样例 JSON 推导路径，不读内置资产 |
 | 渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer） | 5 类渲染组件 9 个文件已内置到 `Runtime/renderers/`（含 `libEGL.framework` / `libGLESv2.framework`） | SH-04 / SH-09 / SH-10 / SH-11 ⚠️（**全部不变**）、SH-05 ✅（规则注文案同步，行为不变） | 仅打包：`RendererPolicy.chain(for:)` 的 `integrated` 仍 `.notIntegrated`（`anyBinaryBundled` 如实改 `true`）；M4 立方体自检是纯 Metal 代码路径，不是这些库、不是游戏画面；渲染器设置页 6 条兼容规则注文案同步为「已内置、桥未接通」 |
 | 输入桥（触摸/键鼠/手柄/陀螺仪） | 未变更：`InputBridge` 仅事件分发管线与契约映射 | S-20 ⚠️、T-07 / T-08 ⚠️（不变） | `DisplayInputForwardingContract` 仍 `injectionStatus` 未注入、`injectionEnabled=false`；R1 未碰输入链路 |
@@ -520,10 +520,26 @@ SHA-256 `b9d2291b8577c524b030f58e150614b36c2e99960012433c35f60c1789adbe38`；安
 
 ---
 
+## 17.6 v0.3.5 R2.1（内置 JRE 进入 JNI/JLI 自检链路）对照
+
+| 能力点 | v0.3.5 R2.1 事实 | 对应 PRD 编号与状态 | 验证方式 / 诚实边界 |
+|---|---|---|---|
+| 内置 JRE 选择与部署计划 | `Runtime/BundledJavaRuntime.swift`：`BundledJavaMajor`（8/17/21/25，默认 21）、`BundledJavaRuntimeCatalog.runtimes/runtime(for:)/locate/deploymentPlan(for:)`；`assetIdentifier=bundled-java-<major>`、`extractedRoot=<bundle>/Runtime/java_runtimes/java-<major>-openjdk`、`keyDylibURLs` 含 `libjvm.dylib` + `libjli.dylib`（8 用 `lib/jli`，17/21/25 用 `lib`）、`requiresJIT=true`；`locate` 检查 `release`/`libjvm`/`libjli` 存在，否则 nil | L-01 ⚠️（不变）；跨域（运行时基础设施） | 纯路径规划 + 存在性检查，不下载、不解压；自检断言 14.1–14.3；**未真机验证**（真机需 TrollStore/StikDebug 侧载并开启 JIT/TX） |
+| JNI 自检接入内置 JRE | `RuntimeBridge.defaultJniSelfCheckRequest(javaMajor:verifyArchiveSHA256:)` 与 `probeJniChain(javaMajor:)` 改用内置部署计划；`jvmArguments` 在既有 `minimalSelfCheckArguments()` 后追加 `-Djava.home=<内置 JRE 根>`（不重复、过滤空串）；`JvmLauncher` 静态探测现在真实检查包内 `libjvm`/`libjli` 是否存在（不再是「Documents 未部署」）；`runJniSelfCheck` 仍仅 `.succeeded` 才缓存真机证据 | L-01 ⚠️（不变）；跨域 | 自检断言 14.3–14.5；**仍未真机验证**；模拟器/无 JIT 会失败；不改变 `start()` 恒失败、`status()` 恒 `.notIntegrated`、`isGameRuntimeReady()` 恒 false |
+| JLI 最小主类自检 | `Runtime/JliLauncher.swift`：`dlopen(libjli, RTLD_NOW\|RTLD_GLOBAL)` + `dlsym("JLI_Launch")` → 恢复 `SIGSEGV/SIGBUS/SIGPIPE/SIGILL/SIGFPE` 为 `SIG_DFL` → stdout/stderr 重定向临时文件（限 8KB 读取）→ `JLI_Launch(14 参数：标准 OpenJDK ABI，argc/argv/jargc/jargv/appclassc/appclassv/fullversion/dotversion + pname/lname/javaargs/cpwildcard/javaw/ergo，非 16 参数变体)` → 仅返回码 0 且输出含 `FCLCE_BOOTSTRAP_OK` 判成功；单进程仅允许真正调用一次（与 JNI 链路共享进程级门闩 `JvmProcessGate`，失败后不重置），之后返回 `alreadyLaunched`；后台串行队列 + 超时门闩 + 主队列回调；`JliSelfCheckResult` 含 javaVersion/realJavaHome/vmName/rawOutput(≤2000)/returnCode/error/timestamp/summary()/logFields()；`JliLaunchError` 7 类中文诚实原因（含未真机验证、仍不能进游戏） | 跨域（L-01 前置）；⚠️ 不变 | 自检断言 14.4、14.6–14.8；**未真机验证**：真机需侧载并开启 JIT/TX；模拟器/无 JIT 会失败，UI 如实显示失败原因，不兜底成成功 |
+| 最小 Java 自检主类 | 新增 `Tools/jli-selfcheck/Bootstrap.java`（package `fclce`，仅 Java 8 API，打印 `FCLCE_BOOTSTRAP_OK java.version=<...> java.home=<...> vm=<...>`，正常返回不调用 `System.exit`；仓库保留源码但不进 app 包）与 `Resources/JliSelfCheck/fclce/Bootstrap.class`（`javac --release 8 -d Resources/JliSelfCheck Tools/jli-selfcheck/Bootstrap.java`，major version 52）；`project.yml` 以 `- path: Resources/JliSelfCheck type: folder` 整体拷入 `FCL-CE.app/JliSelfCheck/`（该目录只含 `fclce/Bootstrap.class`） | 跨域 | CI 打包后校验断言 `$APP/JliSelfCheck/fclce/Bootstrap.class` 存在且非空并打印字节数（汇总输出）；本地 `javap -verbose` 确认 major 52；**未真机验证** |
+| 自检页与文案 | `Features/Settings/RuntimeSelfCheckView.swift` 新增「内置 JRE 启动自检（R2.1）」卡片（8/17/21/25 选择 + 包内可用标记、JNI 自检按钮、JLI 最小主类自检按钮、运行中 ProgressView 与禁用、结果/错误展示、固定脚注「未真机验证，本版仍不能进游戏」）；`RuntimeUnavailability` / `JNI 证据` / `JvmLauncher` / `RuntimeCapability` / `EmbeddedRuntimeInventory` / `DisplayBridge` 等当前状态文案统一为「内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏」 | 跨域 | 断言 +11；`RuntimeBridge.start()` 仍恒失败、`status()` 仍 `.notIntegrated`、`isGameRuntimeReady()` 仍 `false`；JLI 结果不写入 `lastVerifiedJniResult` |
+| 法务/版本 | `App/Info.plist` 0.3.5 / 37；R1 已内置 12 项第三方资产的许可/风险状态**不变**（GPL-2.0-only 与 GPL-3.0 兼容风险、GPLv2 §3 义务仍未消除、仅侧载不进 App Store）；`Bootstrap.java/class` 为本项目原创，非第三方组件 | S-16 ✅ 版本号递增 | `docs/legal-openjdk-review.md` 历史记录不改；对外发布前仍须律师书面意见与 Gate 2 |
+| 功能统计 | **不变**：151 项 = ✅76 / 🟡57 / ⚠️13 / ❌5 | — | R2.1 无任何 ⚠️/🟡 项升为 ✅；断言口径 175 → **186**（+11，成功路径实执行） |
+
+> 一句话：**R2.1 解决的是「内置 JRE 有没有进入可执行自检代码路径」，没有解决「游戏能不能跑」。** 自检通过也仅代表最小 JVM 启动链路在真机侧载 + JIT/TX 环境下可能可执行，**游戏启动、图形转译桥、输入注入桥仍未接通**；本版仍不能进游戏、未真机验证。
+
+---
+
 ## 18. 验证方式说明
 
-- **编译验证**：GitHub Actions `build-ios.yml`（`macos-latest`）依次运行 `Protocol loopback self-test`（`swiftc` + `mock_relay.py` 本地模拟中继端到端）→ `Fetch embedded runtime assets (pinned SHA-256)`（R1 新增：4 JRE + 3 LWJGL jar + 3 natives + 9 渲染器文件，共 19 次固定 SHA-256 校验下载）→ `xcodegen generate` + `xcodebuild archive`（禁签名）+ `ldid` 注入与 `Runtime/**` 逐个 `ldid -S` + 打包 `FCL-CE.ipa` → `Verify embedded runtime in IPA payload`（R1 新增：`JAVA_VERSION` 一致性、`libjvm`/`libjli`、jar/natives、9 个渲染器文件、arm64、`Lucida*.ttf` 为 0）。产物 artifact 名 `FCL-CE-IPA`（不变），包内 `FCL-CE.ipa`。
-- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 **175 条**（按成功路径实执行计：`UIScale` 11 + `PortingSelfCheck` 164；`PortingSelfCheck` 共 172 个 `check(` 调用点，其中 8 个失败兜底分支正常不执行；v0.3.4 R1 新增 4 条（第 13 节内置运行时资产：清单 12 项与分类、id 唯一/字段非空/JRE 必备路径、`libjli` 路径与 `JAVA_VERSION` 预期、`parseRelease` 解析）；v0.3.3.1 新增 28 条：红石主机侧协议 14、协议失败诊断 5、房间码 12（替换旧格式检查 12）、陶瓦状态机/失败映射/元数据 10、旧 12.3 降级断言 -1、红石状态语义 +1）。历史（按同一成功路径口径）：v0.3.3.1 = 171、v0.3.3 新增 45 条（合计 143；旧文档记「新增 49 / 合计 147」为高估 4 的误计，旧版 `PortingSelfCheck` 136 个调用点含 4 个失败兜底分支，成功路径 132 + `UIScale` 11 = 143）、v0.3.2 新增 44 条（合计 98）、v0.3.1 新增 24 条（合计 51；该版文档所记 40 条为误计，实为 43，脚本已复核）。
-- **打包后资产校验（R1）**：除编译外，CI 还对 `Payload/FCL-CE.app/Runtime` 实测校验 JRE 版本/关键库、LWJGL jar 与 natives、渲染器文件、Mach-O 架构（仅 arm64/arm64e）、Lucida 字体数为 0；**这验证的是「包里有什么」，不等于「运行时能跑」**——JLI 启动、图形桥、输入桥均未接通，`RuntimeBridge.start()` 仍恒失败。
+- **编译验证**：GitHub Actions `build-ios.yml`（`macos-latest`）依次运行 `Protocol loopback self-test`（`swiftc` + `mock_relay.py` 本地模拟中继端到端）→ `Fetch embedded runtime assets (pinned SHA-256)`（R1 新增：4 JRE + 3 LWJGL jar + 3 natives + 9 渲染器文件，共 19 次固定 SHA-256 校验下载）→ `xcodegen generate` + `xcodebuild archive`（禁签名）+ `ldid` 注入与 `Runtime/**` 逐个 `ldid -S` + 打包 `FCL-CE.ipa` → `Verify embedded runtime in IPA payload`（R1 新增：`JAVA_VERSION` 一致性、`libjvm`/`libjli`、jar/natives、9 个渲染器文件、arm64、`Lucida*.ttf` 为 0；R2.1 新增：`$APP/JliSelfCheck/fclce/Bootstrap.class` 存在且非空并打印字节数）。产物 artifact 名 `FCL-CE-IPA`（不变），包内 `FCL-CE.ipa`。
+- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 **186 条**（按成功路径实执行计：`UIScale` 11 + `PortingSelfCheck` 175；`PortingSelfCheck` 共 183 个 `check(` 调用点，其中 8 个失败兜底分支正常不执行；v0.3.5 R2.1 新增 11 条（第 14 节内置 JRE 启动链路：主版本枚举与默认值、四套元数据 id/目录/版本/libjvm+libjli 路径、内置部署计划 bundled/requiresJIT/keyDylibURLs/sandboxNotes、`jliLaunchArguments` 固定顺序且不含 argv[0] 与过滤空 extra、`jliArgv` 前置 argv[0]、`jvmArguments` 过滤空串与追加 `-Djava.home`、不重复 `-Djava.home`、classpath/mainClass 追加、`JliLaunchError` 7 类诚实原因、Bootstrap 输出解析含空格路径、`JliSelfCheckResult` 成功/失败摘要与日志字段）；v0.3.4 R1 新增 4 条（第 13 节内置运行时资产：清单 12 项与分类、id 唯一/字段非空/JRE 必备路径、`libjli` 路径与 `JAVA_VERSION` 预期、`parseRelease` 解析）；v0.3.3.1 新增 28 条：红石主机侧协议 14、协议失败诊断 5、房间码 12（替换旧格式检查 12）、陶瓦状态机/失败映射/元数据 10、旧 12.3 降级断言 -1、红石状态语义 +1）。历史（按同一成功路径口径）：v0.3.4 R1 = 175、v0.3.3.1 = 171、v0.3.3 新增 45 条（合计 143；旧文档记「新增 49 / 合计 147」为高估 4 的误计，旧版 `PortingSelfCheck` 136 个调用点含 4 个失败兜底分支，成功路径 132 + `UIScale` 11 = 143）、v0.3.2 新增 44 条（合计 98）、v0.3.1 新增 24 条（合计 51；该版文档所记 40 条为误计，实为 43，脚本已复核）。
+- **打包后资产校验（R1/R2.1）**：除编译外，CI 还对 `Payload/FCL-CE.app/Runtime` 实测校验 JRE 版本/关键库、LWJGL jar 与 natives、渲染器文件、Mach-O 架构（仅 arm64/arm64e）、Lucida 字体数为 0，并校验 `Payload/FCL-CE.app/JliSelfCheck/fclce/Bootstrap.class` 存在且非空（打印字节数）；**这验证的是「包里有什么」，不等于「运行时能跑」**——R2.1 自检代码路径未经真机验证，游戏启动/图形桥/输入桥仍未接通，`RuntimeBridge.start()` 仍恒失败。
 - **协议端到端**：`Tools/protocol-test/mock_relay.py` 本地模拟中继（控制/数据/游戏三个本地端口）+ `Tools/protocol-test/main.swift` 驱动 `HongshiTunnelEngine` 真实 TCP 握手与转发；**这验证的是协议实现与本地回环行为，不等同于公网节点现场连通或真实 Minecraft 客户端加入**（仍待真机）。
 - **真机未验证**：运行时（JVM/Metal/JIT/输入注入）、真实公网红石中继节点连通与 Minecraft 客户端加入、真实陶瓦 iOS 特供互通（两台真机）、ZIP `deflate` 与 `level.dat` gzip 的 `COMPRESSION_ZLIB` inflate 兼容性、真实网络认证/下载链路、`UIActivityViewController` 在 iPad 的 popover 表现，均需真机验证，本清单不视为已完成。

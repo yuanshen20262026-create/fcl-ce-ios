@@ -47,7 +47,7 @@ struct DisplayBindingContract: Equatable {
 
     /// 诚实说明：明确仅契约声明、未绑定 LWJGL、未接通图形桥（原生库已随 R1 内置但未 dlopen）。
     func honestNote() -> String {
-        return "仅契约声明：未绑定 LWJGL / 未 dlopen 任何第三方图形库 / 图形桥与输入桥均未接通（R1 仅完成原生库随包内置）；须接通桥接并真机验证，本版仍不能进游戏"
+        return "仅契约声明：未绑定 LWJGL / 未 dlopen 任何第三方图形库 / 图形桥与输入桥均未接通（R1 仅完成原生库随包内置；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），但游戏启动/图形/输入桥未接通）；本版仍不能进游戏"
     }
 
     /// 人类可读摘要。

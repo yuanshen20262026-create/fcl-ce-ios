@@ -42,11 +42,19 @@ struct RuntimeSelfCheckView: View {
     // 清点请求序号：仅用于丢弃过期回写，避免重复触发 reloadAll 时旧结果覆盖新结果
     @State private var embeddedRuntimeScanSequence: Int = 0
 
+    // v0.3.5 R2.1 内置 JRE 启动自检（JNI 自检接入 + JLI 最小主类自检）
+    @State private var selectedJavaMajor: BundledJavaMajor = .default
+    @State private var jliResult: JliSelfCheckResult? = nil
+    @State private var jliRunning: Bool = false
+    // JNI 自检运行标记：与 jliRunning 一起互斥禁用两个按钮（单进程仅支持一个 JVM，两链路共享门闩）。
+    @State private var jniRunning: Bool = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 honestyBanner
                 embeddedRuntimeCard
+                jliBootstrapSelfCheckCard
                 m4RenderChainCard
                 jitCard
                 jreAssetCard
@@ -109,10 +117,10 @@ struct RuntimeSelfCheckView: View {
 
     private var honestyBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("v0.3.4 R1：运行时组件已随包内置，但桥接未接通、仍不能进游戏、未真机验证", systemImage: "exclamationmark.triangle.fill")
+            Label("v0.3.5 R2.1：内置 JRE 已进入 JNI/JLI 自检链路（未真机验证），本版仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("v0.3.4 R1 已将 JRE 8/17/21/25、GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl 与 LWJGL 原生库随 IPA 内置（第三方组件，见许可声明）；但 JLI 启动、图形/输入桥尚未接通，仍不能进游戏、未真机验证；M4 显示桥契约与最小立方体几何自检（非 MC 方块 / 非游戏画面，输入事件仅驱动自检立方体、未注入游戏）与 M5 版本 JSON 解析 / Classpath / Asset 闭包 / 命令行预览（样例数据 + 本地 .minecraft 只读扫描，未启动游戏）均为纯代码链路。start() 仍失败、status() 仍为 .notIntegrated、isGameRuntimeReady() 仍为 false。")
+            Text("v0.3.5 R2.1 将内置 JRE 8/17/21/25 接入 JNI/JLI 自检链路：JNI 自检改用 IPA 内置 Runtime/java_runtimes/java-*-openjdk（非 Documents 部署路径），并新增 JLI_Launch + 最小主类 fclce.Bootstrap 自检（单进程仅允许一次）；真机需侧载并开启 JIT/TX，模拟器/无 JIT 会失败，未真机验证。JRE 8/17/21/25、GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl 与 LWJGL 原生库自 R1 随 IPA 内置；但游戏启动、图形转译桥、输入注入桥未接通，本版仍不能进游戏；M4/M5 仍为纯代码链路。start() 仍失败、status() 仍为 .notIntegrated、isGameRuntimeReady() 仍为 false。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -127,7 +135,7 @@ struct RuntimeSelfCheckView: View {
     /// 只在 reloadAll 刷新一次；只读统计 + 解析 JRE `release`，不 dlopen、不启动任何进程。
     private var embeddedRuntimeCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("内置运行时资产（R1：JRE + 渲染库已打进 IPA）", systemImage: "shippingbox")
+            Label("内置运行时资产（R1：JRE + 渲染库已打进 IPA；R2.1：内置 JRE 已进入自检链路）", systemImage: "shippingbox")
                 .font(.headline)
             if let report = embeddedRuntimeReport {
                 Text("\(report.bundledCount)/\(report.assets.count) 项完整 · 共 \(report.totalFiles) 个文件 / \(EmbeddedRuntimeAssetStatus.formattedBytes(report.totalBytes))")
@@ -162,7 +170,86 @@ struct RuntimeSelfCheckView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Text("未接通 JLI 启动与图形/输入桥，不能进游戏；未真机验证。")
+            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），但游戏启动/图形/输入桥未接通，本版仍不能进游戏。")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: - v0.3.5 R2.1 内置 JRE 启动自检（JNI / JLI 最小主类）
+
+    /// 选择内置 JRE 主版本（8/17/21/25），分别触发：
+    /// - JNI 自检：JvmLauncher 走内置 `Runtime/java_runtimes/...` 的 `libjvm.dylib`（GetVersion + System 字节码）；
+    /// - JLI 最小主类自检：JliLauncher dlopen 内置 `libjli.dylib` → `JLI_Launch` → `fclce.Bootstrap`。
+    /// 失败一律如实展示原因，不兜底成成功；结果不改变 isGameRuntimeReady() / start() 语义。
+    private var jliBootstrapSelfCheckCard: some View {
+        let runtime = BundledJavaRuntimeCatalog.runtime(for: selectedJavaMajor)
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("内置 JRE 启动自检（R2.1）", systemImage: "play.circle")
+                .font(.headline)
+            Text("资产：\(runtime.displayName) · 预期 \(runtime.expectedVersion) · 目录 Runtime/\(runtime.relativeDirectory)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Picker("Java 主版本", selection: $selectedJavaMajor) {
+                ForEach(BundledJavaMajor.allCases, id: \.self) { major in
+                    let available = BundledJavaRuntimeCatalog.locate(major: major) != nil
+                    Text("Java \(major.rawValue)（\(available ? "包内可用" : "包内未找到")）").tag(major)
+                }
+            }
+            .pickerStyle(.menu)
+
+            HStack(spacing: 10) {
+                Button("JNI 自检（GetVersion + Java 字节码）") {
+                    runJniBytecodeSelfCheck(javaMajor: selectedJavaMajor)
+                }
+                .buttonStyle(.bordered)
+                .disabled(jliRunning || jniRunning)
+                Button("JLI 最小主类自检（fclce.Bootstrap）") {
+                    runJliBootstrapSelfCheck()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(jliRunning || jniRunning)
+            }
+
+            if jliRunning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("JLI 自检运行中（单进程仅允许一次 JLI_Launch）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if jniRunning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("JNI 自检运行中（单进程仅支持一个 JVM，运行期间两链路互斥）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let result = jliResult {
+                Text("JLI 结论：\(result.outcome.rawValue) · 返回码：\(result.returnCode.map { "\($0)" } ?? "无")")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(result.outcome == .succeeded ? Color.green : Color.orange)
+                Text(result.summary())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !result.rawOutput.isEmpty {
+                    Text("原始输出（截断 2000 字）：\(result.rawOutput)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("尚未执行 JLI 最小主类自检")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Text("内置 JRE 已接入自检链路；真机需侧载并开启 JIT/TX 才可能运行；模拟器与无 JIT 环境会失败；未真机验证，本版仍不能进游戏")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -240,7 +327,7 @@ struct RuntimeSelfCheckView: View {
             Text("输入转发：\(inputForwardingContract.injectionStatus) · native 符号：\(inputForwardingContract.requiredNativeInputSymbols.joined(separator: ", "))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏。")
+            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -370,7 +457,7 @@ struct RuntimeSelfCheckView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             }
-            Text("历史 M3 前置清单保留为参考：R1 起 4 套 JRE（8/17/21/25）已随 IPA 内置、实际清点见上方「内置运行时资产」卡片；JLI 启动与图形/输入桥尚未接通，本版仍不能进游戏、未真机验证。")
+            Text("历史 M3 前置清单保留为参考：R1 起 4 套 JRE（8/17/21/25）已随 IPA 内置、实际清点见上方「内置运行时资产」卡片；R2.1 起内置 JRE 进入 JNI/JLI 自检链路（见上方「内置 JRE 启动自检」卡片）；游戏启动/图形/输入桥未接通，本版仍不能进游戏、未真机验证。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
             Text("Half-JIT 资产的官方 SHA-256 未探明，清单留空，禁止臆造或静默通过校验。本页仅展示清单与路径规划，不提供「一键下载并运行」入口。")
@@ -396,6 +483,7 @@ struct RuntimeSelfCheckView: View {
                     runJniBytecodeSelfCheck()
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(jliRunning || jniRunning)
             }
 
             Group {
@@ -439,7 +527,7 @@ struct RuntimeSelfCheckView: View {
                 }
             }
 
-            Text("诚实边界：JRE 已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏，不提供「一键运行游戏」按钮。")
+            Text("诚实边界：内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），但游戏启动/图形/输入桥未接通，本版仍不能进游戏，不提供「一键运行游戏」按钮。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -455,7 +543,7 @@ struct RuntimeSelfCheckView: View {
             m5SampleSection
             Divider()
             m5SandboxScanSection
-            Text("JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏。")
+            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -539,7 +627,7 @@ struct RuntimeSelfCheckView: View {
                         }
                     }
                 }
-                Text("只读扫描：不下载、不校验 SHA-1、不启动游戏；真实启动仍需接通 JLI 启动与图形/输入桥（V9/V11，JRE/渲染库已随包内置）。扫描成功也不代表真机已验证（M5 链路仍标记为代码链路已实现、待真机验证）。")
+                Text("只读扫描：不下载、不校验 SHA-1、不启动游戏；真实启动仍需接通游戏启动/图形/输入桥（V9/V11；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），JRE/渲染库已随包内置）。扫描成功也不代表真机已验证（M5 链路仍标记为代码链路已实现、待真机验证）。")
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else {
@@ -685,7 +773,7 @@ struct RuntimeSelfCheckView: View {
     // MARK: - 动作
 
     private var defaultLibjvmPath: String {
-        return JreAssetCatalog.deploymentPlan(for: JreAssetCatalog.defaultAsset)
+        return BundledJavaRuntimeCatalog.deploymentPlan(for: selectedJavaMajor)
             .keyDylibURLs.first?.path ?? "未知"
     }
 
@@ -724,12 +812,29 @@ struct RuntimeSelfCheckView: View {
         Logging.structured("JNI 静态链路探测", fields: result.logFields())
     }
 
-    /// 真实 JNI 字节码自检（JRE 已随包内置（R1）；须真机验证，异步执行不阻塞主线程）。
-    private func runJniBytecodeSelfCheck() {
-        let request = RuntimeBridge.shared.defaultJniSelfCheckRequest()
+    /// 真实 JNI 字节码自检（R2.1 起走内置 JRE 的部署计划；须真机验证，异步执行不阻塞主线程）。
+    /// 运行期间置 `jniRunning`，与 JLI 自检按钮互斥；回调在主队列复位并写回结果。
+    private func runJniBytecodeSelfCheck(javaMajor: BundledJavaMajor = .default) {
+        guard !jniRunning, !jliRunning else { return }
+        jniRunning = true
+        let request = RuntimeBridge.shared.defaultJniSelfCheckRequest(javaMajor: javaMajor)
         RuntimeBridge.shared.runJniSelfCheck(request: request) { result in
-            self.jniResult = result
-            self.capability = RuntimeBridge.shared.capability()
+            DispatchQueue.main.async {
+                self.jniRunning = false
+                self.jniResult = result
+                self.capability = RuntimeBridge.shared.capability()
+            }
+        }
+    }
+
+    /// JLI 最小主类自检（JLI_Launch → fclce.Bootstrap）；运行中禁用按钮，结果如实展示失败原因。
+    private func runJliBootstrapSelfCheck() {
+        guard !jliRunning, !jniRunning else { return }
+        jliRunning = true
+        jliResult = nil
+        RuntimeBridge.shared.runJliBootstrapSelfCheck(javaMajor: selectedJavaMajor) { result in
+            self.jliRunning = false
+            self.jliResult = result
         }
     }
 

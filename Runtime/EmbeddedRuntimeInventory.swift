@@ -2,7 +2,7 @@ import Foundation
 
 /// 内置运行时资产类别（v0.3.4 R1）：JRE / 渲染库 / LWJGL 三类。
 enum EmbeddedRuntimeAssetKind: String, Equatable {
-    /// OpenJDK 派生 JRE（随 IPA 内置，尚未接通 JLI 启动）。
+    /// OpenJDK 派生 JRE（随 IPA 内置；v0.3.5 R2.1 起进入 JNI/JLI 自检链路，未真机验证）。
     case jre
     /// 图形渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）。
     case renderer
@@ -385,7 +385,7 @@ struct EmbeddedRuntimeInventoryReport: Equatable {
             "\(lwjgl.complete)/\(lwjgl.total) 套 LWJGL（3.3.3/3.3.6/3.4.1）、" +
             "\(renderer.complete)/\(renderer.total) 个渲染器组件已随包内置，" +
             "共 \(totalFiles) 个文件 / \(sizeText)；" +
-            "R1 仅完成打包，JLI 启动与图形/输入桥尚未接通，本版不能进游戏、未真机验证"
+            "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，本版不能进游戏、未真机验证"
         let missingLines = assets.filter { !$0.isComplete }.map { status -> String in
             let paths = status.missingPaths.isEmpty ? "(目录或文件缺失)" : status.missingPaths.joined(separator: "、")
             return "\(status.asset.id)@Runtime/\(status.asset.relativePath)：\(paths)"

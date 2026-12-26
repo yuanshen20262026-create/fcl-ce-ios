@@ -222,8 +222,8 @@ jobs:
                       renderers_bytes += os.path.getsize(p)
           manifest = {
               "schemaVersion": 1,
-              "release": "v0.3.4-R1",
-              "note": "R1 仅完成资产随 IPA 内置；JLI 启动与图形/输入桥尚未接通，不能进游戏、未真机验证。",
+              "release": "v0.3.5-R2.1",
+              "note": "R1 完成资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；游戏启动/图形/输入桥未接通，未真机验证，本版仍不能进游戏。",
               "assets": entries,
               "renderersTotal": {"fileCount": renderers_files, "totalBytes": renderers_bytes},
           }
@@ -478,16 +478,30 @@ jobs:
           fi
           echo "OK  Lucida*.ttf 数量为 0"
 
+          echo "=== JLI 自检主类校验（v0.3.5 R2.1） ==="
+          BOOTSTRAP_CLASS="$APP/JliSelfCheck/fclce/Bootstrap.class"
+          if [ ! -f "$BOOTSTRAP_CLASS" ]; then
+            echo "错误：缺少 JliSelfCheck/fclce/Bootstrap.class"
+            exit 1
+          fi
+          BOOTSTRAP_SIZE=$(stat -f%z "$BOOTSTRAP_CLASS" 2>/dev/null || echo 0)
+          if [ "$BOOTSTRAP_SIZE" -le 0 ]; then
+            echo "错误：JliSelfCheck/fclce/Bootstrap.class 为空（${BOOTSTRAP_SIZE} 字节）"
+            exit 1
+          fi
+          echo "OK  JliSelfCheck/fclce/Bootstrap.class 存在，${BOOTSTRAP_SIZE} 字节"
+
           echo "=== 汇总 ==="
           TOTAL_FILES=$(find "$RT" -type f | wc -l | tr -d ' ')
           RUNTIME_SIZE=$(du -sh "$RT" | awk '{print $1}')
           IPA_SIZE=$(du -sh build/ipa/Payload | awk '{print $1}')
           echo "JRE 套数：$JRE_COUNT"
           echo "渲染库顶层条目：$RENDERER_LIBS"
+          echo "JLI 自检 Bootstrap.class：${BOOTSTRAP_SIZE} 字节"
           echo "Runtime 总文件数：$TOTAL_FILES"
           echo "Runtime 解压大小：$RUNTIME_SIZE"
           echo "IPA（Payload）大小：$IPA_SIZE"
-          echo "注意：R1 仅完成资产随包内置，JLI 启动与图形/输入桥尚未接通，本版不能进游戏、未真机验证。"
+          echo "注意：R2.1 内置 JRE 已进入 JNI/JLI 自检链路（未真机验证），但游戏启动/图形/输入桥未接通，本版仍不能进游戏、未真机验证。"
 
       - name: List export result
         run: ls -la build/ipa

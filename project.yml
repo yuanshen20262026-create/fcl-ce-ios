@@ -44,6 +44,12 @@ targets:
       # 若按普通资源平铺会产生同名产物冲突；这里用 folder 引用整体拷入，保留子目录结构。
       - path: Resources/Localizations
         type: folder
+      # v0.3.5 R2.1：JLI 最小主类自检（fclce/Bootstrap.class）以 folder 引用整体拷入
+      # FCL-CE.app/JliSelfCheck/（保留 fclce/ 子目录），供 JliLauncher 的 -cp 使用。
+      # 该目录下只保留编译产物 fclce/Bootstrap.class；源码在 Tools/jli-selfcheck/Bootstrap.java
+      #（Tools/ 不被任何 target 引用，不会进 .app 包）。
+      - path: Resources/JliSelfCheck
+        type: folder
     entitlements:
       path: FCL-CE.entitlements
     # Info.plist：不使用 XcodeGen 的 `info:` 块（该块会重新生成 Info.plist 并覆盖仓库文件，

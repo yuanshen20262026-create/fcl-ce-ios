@@ -53,7 +53,7 @@ enum JniLaunchError: LocalizedError, Equatable {
     var reason: String {
         switch self {
         case .jreNotDeployed(let missing):
-            return "JRE 路径未就位：缺少关键 dylib（\(missing.joined(separator: "、"))）；R1 起 4 套 JRE 已随 IPA 内置（Runtime/java_runtimes/），须真机确认内置路径与清点结果。"
+            return "JRE 路径未就位：缺少关键 dylib（\(missing.joined(separator: "、"))）；R1 起 4 套 JRE 已随 IPA 内置（Runtime/java_runtimes/），R2.1 起内置 JRE 已进入 JNI/JLI 自检链路（未真机验证）；须真机确认内置路径与清点结果。"
         case .archiveVerificationFailed(let detail):
             return "JRE 归档校验失败：\(detail)"
         case .dlopenFailed(let path, let detail):
@@ -73,7 +73,7 @@ enum JniLaunchError: LocalizedError, Equatable {
         case .destroyVMFailed(let code):
             return "DestroyJavaVM 返回非 JNI_OK：\(JniAbi.describe(code: code))（JNI 规范不支持卸载 VM，仅记录不强求成功）。"
         case .multipleVMNotSupported:
-            return "单进程不支持创建多个 JVM（JNI 规范限制）；本进程已尝试过 JNI_CreateJavaVM，拒绝重复创建。"
+            return "单进程不支持创建多个 JVM（JNI 规范限制）；本进程已尝试过创建 JVM（JNI_CreateJavaVM 或 JLI_Launch，共享进程级门闩），拒绝重复创建。"
         case .customClassRequiresDevice(let detail):
             return "自定义主类需真机提供已编译 class：\(detail)"
         case .deviceVerificationRequired(let detail):
@@ -483,18 +483,49 @@ final class JniSymbolTable {
     }
 }
 
+// MARK: - 进程级单 JVM 门闩（JNI / JLI 跨链路共享）
+
+/// 进程级单 JVM 门闩：`JNI_CreateJavaVM`（`JvmLauncher`）与 `JLI_Launch`（`JliLauncher`）共用同一把
+/// 锁保护的占位标记，保证同进程内最多只有一条链路真正调用创建入口（JNI 规范不支持单进程多 VM）。
+/// 语义：仅置位一次，**失败后不重置**（创建尝试过后进程状态不可信）；不提供 `reset`。
+final class JvmProcessGate {
+    static let shared = JvmProcessGate()
+
+    private let lock = NSLock()
+    private var reserved: Bool = false
+
+    private init() {}
+
+    /// 只读快照：判断门闩是否已被占用（不占位，供调用前的快速预检）。
+    var isReserved: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return reserved
+    }
+
+    /// 原子占位：首次调用返回 `true`（调用方获准调用创建入口），之后恒返回 `false`。
+    @discardableResult
+    func tryReserveVM() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if reserved {
+            return false
+        }
+        reserved = true
+        return true
+    }
+}
+
 // MARK: - 启动器
 
 /// JNI 链路启动器：部署校验 → dlopen/dlsym → JNI_CreateJavaVM → GetVersion 门控 →
 /// 最小 JDK 引导类字节码自检 → DestroyJavaVM 清理。
 /// 在专有串行后台队列执行全部 JNI 调用，结果回传主线程供 SwiftUI 展示，绝不阻塞主线程。
+/// 单进程仅允许一次创建尝试（走 `JvmProcessGate.shared`，与 JLI 链路共享门闩）。
 final class JvmLauncher {
     static let shared = JvmLauncher()
 
     private let workQueue: DispatchQueue
-    private let stateLock = NSLock()
-    /// 一次性门闩：JNI 规范不支持单进程创建多个 VM。
-    private var creationAttempted: Bool = false
 
     private init() {
         self.workQueue = DispatchQueue(label: "com.fclce.ios.jvm-launcher", qos: .utility)
@@ -526,7 +557,7 @@ final class JvmLauncher {
         builder.trace.append(JniLaunchTraceStep(stage: "JVM 参数数量", succeeded: true, detail: "\(arguments.count) 条（仅计数，未传入 JNI_CreateJavaVM）"))
         builder.trace.append(JniLaunchTraceStep(stage: "动态符号解析", succeeded: false, detail: "静态探测不执行 dlopen/dlsym"))
         return builder.fail(.deviceVerificationRequired(
-            "JRE 已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；须真机侧载后执行「JNI 字节码自检」验证 GetVersion、JNI_CreateJavaVM 与最小 Java 字节码。本版仍不能进游戏、未真机验证。"
+            "JRE 已随包内置（R1），JLI 最小启动链路已实现（R2.1）、未真机验证；游戏启动/图形桥/输入桥未接通，本版仍不能进游戏；须真机侧载后执行「JNI 字节码自检」与「JLI 最小主类自检」验证 GetVersion、JNI_CreateJavaVM、JLI_Launch 与最小 Java 字节码。"
         ))
     }
 
@@ -625,14 +656,16 @@ final class JvmLauncher {
             break
         case .customMainClass(let className, let classpath):
             return builder.fail(.customClassRequiresDevice(
-                "主类 \(className)（classpath=\(classpath)）需真机提供已编译 class；本版不随包附带 class 文件"
+                "主类 \(className)（classpath=\(classpath)）需真机提供已编译 class；本版仅随包附带 fclce.Bootstrap 自检主类，仍不能进游戏"
             ))
         }
 
-        stateLock.lock()
-        let alreadyAttempted = creationAttempted
-        stateLock.unlock()
-        if alreadyAttempted {
+        if JvmProcessGate.shared.isReserved {
+            builder.trace.append(JniLaunchTraceStep(
+                stage: "单 JVM 门闩",
+                succeeded: false,
+                detail: "本进程已尝试过创建 JVM（JNI/JLI 共享门闩，单进程仅支持一个 JVM）"
+            ))
             return builder.fail(.multipleVMNotSupported)
         }
 
@@ -664,9 +697,16 @@ final class JvmLauncher {
                     optionBuffer[index] = option
                 }
 
-                stateLock.lock()
-                creationAttempted = true
-                stateLock.unlock()
+                // 真正调用 JNI_CreateJavaVM 前原子占位（与 JLI 链路共享进程级门闩，失败后不重置）。
+                guard JvmProcessGate.shared.tryReserveVM() else {
+                    table.closeWithoutVM()
+                    builder.trace.append(JniLaunchTraceStep(
+                        stage: "单 JVM 门闩",
+                        succeeded: false,
+                        detail: "门闩已被占用（并发/重复创建），单进程仅支持一个 JVM"
+                    ))
+                    return builder.fail(.multipleVMNotSupported)
+                }
 
                 let status = table.createVM(options: optionBuffer, count: Int32(options.count))
                 guard status == JniAbi.jniOK, table.vmCreated else {

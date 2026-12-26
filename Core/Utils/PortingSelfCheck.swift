@@ -1342,6 +1342,174 @@ enum PortingSelfCheck {
             "keys=\(parsedRelease.keys.sorted().joined(separator: ","))"
         )
 
+        // 14. v0.3.5 R2.1：内置 JRE 启动链路（BundledJavaRuntime / JLI 参数 / 自检结果模型）。
+
+        // 14.1 主版本枚举与默认值。
+        let bundledMajors = BundledJavaMajor.allCases.map { $0.rawValue }
+        check(
+            "内置 JRE 主版本恰好 8/17/21/25 且默认 21",
+            bundledMajors == [8, 17, 21, 25] && BundledJavaMajor.default == .java21,
+            "majors=\(bundledMajors.map { String($0) }.joined(separator: ",")) default=\(BundledJavaMajor.default.rawValue)"
+        )
+
+        // 14.2 四套元数据：id / 目录 / libjvm / libjli（8 用 lib/jli）/ 预期版本。
+        let bundledRuntimes = BundledJavaRuntimeCatalog.runtimes
+        let bundledIDsOK = bundledRuntimes.map { $0.assetId } == ["jre8", "jre17", "jre21", "jre25"]
+        let bundledDirsOK = bundledRuntimes.map { $0.relativeDirectory } == [
+            "java_runtimes/java-8-openjdk",
+            "java_runtimes/java-17-openjdk",
+            "java_runtimes/java-21-openjdk",
+            "java_runtimes/java-25-openjdk"
+        ]
+        let bundledVersionsOK = bundledRuntimes.map { $0.expectedVersion } == ["1.8.0_472", "17.0.20", "21.0.8", "25.0.4"]
+        let bundledDylibPathsOK = bundledRuntimes.allSatisfy { $0.libjvmRelativePath == "lib/server/libjvm.dylib" }
+            && BundledJavaRuntimeCatalog.runtime(for: .java8).libjliRelativePath == "lib/jli/libjli.dylib"
+            && BundledJavaRuntimeCatalog.runtime(for: .java17).libjliRelativePath == "lib/libjli.dylib"
+            && BundledJavaRuntimeCatalog.runtime(for: .java21).libjliRelativePath == "lib/libjli.dylib"
+            && BundledJavaRuntimeCatalog.runtime(for: .java25).libjliRelativePath == "lib/libjli.dylib"
+        check(
+            "内置 JRE 四套元数据 id/目录/版本与 libjvm+libjli 路径正确（8 用 lib/jli）",
+            bundledRuntimes.count == 4 && bundledIDsOK && bundledDirsOK && bundledVersionsOK && bundledDylibPathsOK,
+            bundledRuntimes.map { "\($0.assetId):\($0.libjliRelativePath)" }.joined(separator: " | ")
+        )
+
+        // 14.3 内置 deploymentPlan：assetIdentifier / requiresJIT / notes / keyDylibURLs。
+        let bundledPlan = BundledJavaRuntimeCatalog.deploymentPlan(for: .java21)
+        let bundledPlanPaths = bundledPlan.keyDylibURLs.map { $0.path }
+        check(
+            "内置 JRE 部署计划标记 bundled、requiresJIT=true 且关键 dylib 含 libjvm+libjli",
+            bundledPlan.assetIdentifier == "bundled-java-21"
+                && bundledPlan.requiresJIT
+                && bundledPlan.extractedRoot.path.hasSuffix("Runtime/java_runtimes/java-21-openjdk")
+                && bundledPlanPaths.contains { $0.hasSuffix("/java_runtimes/java-21-openjdk/lib/server/libjvm.dylib") }
+                && bundledPlanPaths.contains { $0.hasSuffix("/java_runtimes/java-21-openjdk/lib/libjli.dylib") }
+                && bundledPlan.sandboxNotes.contains("R2.1")
+                && bundledPlan.sandboxNotes.contains("未真机验证")
+                && bundledPlan.sandboxNotes.contains("不能进游戏"),
+            "assetId=\(bundledPlan.assetIdentifier) dylibs=\(bundledPlanPaths.count)"
+        )
+
+        // 14.4 JLI 参数固定顺序、不含 argv[0]、过滤空 extra。
+        let jliArgs = BundledJavaRuntimeCatalog.jliLaunchArguments(
+            classpathDirectory: "/App/JliSelfCheck",
+            mainClass: "fclce.Bootstrap",
+            javaHome: "/App/Runtime/java_runtimes/java-21-openjdk",
+            extra: ["-Dsun.stdout.encoding=UTF-8", "", "  ", "-Xss1m", "-Djava.home=/duplicate"]
+        )
+        let expectedJliArgs = [
+            "-Djava.home=/App/Runtime/java_runtimes/java-21-openjdk",
+            "-Xmx256m",
+            "-cp",
+            "/App/JliSelfCheck",
+            "fclce.Bootstrap",
+            "-Dsun.stdout.encoding=UTF-8",
+            "-Xss1m"
+        ]
+        check(
+            "jliLaunchArguments 固定顺序且不含 argv[0]、过滤空 extra 且不重复 -Djava.home",
+            jliArgs == expectedJliArgs && !jliArgs.contains("fclce-jli"),
+            jliArgs.joined(separator: " ")
+        )
+        let jliArgv = BundledJavaRuntimeCatalog.jliArgv(
+            classpathDirectory: "/App/JliSelfCheck",
+            mainClass: "fclce.Bootstrap",
+            javaHome: "/App/Runtime/java_runtimes/java-21-openjdk"
+        )
+        check(
+            "jliArgv 仅前置 argv[0]=fclce-jli 且其余与参数列表一致",
+            jliArgv.first == "fclce-jli"
+                && Array(jliArgv.dropFirst()) == Array(expectedJliArgs.prefix(5)),
+            "argc=\(jliArgv.count)"
+        )
+
+        // 14.5 jvmArguments 过滤空串、追加 -Djava.home 且不重复。
+        let appendedHomeArgs = BundledJavaRuntimeCatalog.jvmArguments(
+            baseline: ["-Xms512m", "", "-Xmx1024m"],
+            javaHome: "/App/Runtime/java_runtimes/java-21-openjdk",
+            classpath: nil,
+            mainClass: nil
+        )
+        check(
+            "jvmArguments 过滤空串并追加 -Djava.home",
+            appendedHomeArgs == ["-Xms512m", "-Xmx1024m", "-Djava.home=/App/Runtime/java_runtimes/java-21-openjdk"],
+            appendedHomeArgs.joined(separator: " ")
+        )
+        let dedupHomeArgs = BundledJavaRuntimeCatalog.jvmArguments(
+            baseline: ["-Djava.home=/old/home", "-Xmx512m"],
+            javaHome: "/new/home",
+            classpath: nil,
+            mainClass: nil
+        )
+        check(
+            "jvmArguments baseline 已含 -Djava.home 时不重复追加",
+            dedupHomeArgs == ["-Djava.home=/old/home", "-Xmx512m"]
+                && dedupHomeArgs.filter { $0.hasPrefix("-Djava.home=") }.count == 1,
+            dedupHomeArgs.joined(separator: " ")
+        )
+        let classpathArgs = BundledJavaRuntimeCatalog.jvmArguments(
+            baseline: ["-Xmx256m"],
+            javaHome: "/home",
+            classpath: "/App/JliSelfCheck",
+            mainClass: "fclce.Bootstrap"
+        )
+        check(
+            "jvmArguments 提供 classpath/mainClass 时追加 -cp/classpath/主类",
+            classpathArgs == ["-Xmx256m", "-Djava.home=/home", "-cp", "/App/JliSelfCheck", "fclce.Bootstrap"],
+            classpathArgs.joined(separator: " ")
+        )
+
+        // 14.6 JLI 错误模型：7 类失败均有中文诚实说明（含未真机验证 / 不能进游戏）。
+        let jliErrors: [JliLaunchError] = [
+            .libjliNotFound("/x/libjli.dylib"),
+            .dlopenFailed("/x/libjli.dylib", "invalid library"),
+            .symbolNotFound("JLI_Launch"),
+            .alreadyLaunched,
+            .invalidArguments("缺少自检主类"),
+            .launchReturned(1),
+            .timeout
+        ]
+        check(
+            "JliLaunchError 全部 7 类均有中文诚实说明（含未真机验证/不能进游戏）",
+            jliErrors.count == 7
+                && jliErrors.allSatisfy { !$0.reason.isEmpty && $0.reason.contains("未真机验证") && $0.reason.contains("不能进游戏") },
+            "7 类错误"
+        )
+
+        // 14.7 Bootstrap 输出解析（含空格路径）。
+        let parsedBootstrap = JliLauncher.parseBootstrapFields(
+            from: "FCLCE_BOOTSTRAP_OK java.version=21.0.8 java.home=/var/containers/App Runtime/java-21-openjdk vm=OpenJDK 64-Bit Server VM\n"
+        )
+        check(
+            "Bootstrap 输出解析 java.version/java.home/vm（含空格路径）",
+            parsedBootstrap.javaVersion == "21.0.8"
+                && parsedBootstrap.javaHome == "/var/containers/App Runtime/java-21-openjdk"
+                && parsedBootstrap.vmName == "OpenJDK 64-Bit Server VM",
+            "\(parsedBootstrap.javaVersion ?? "nil") / \(parsedBootstrap.javaHome ?? "nil") / \(parsedBootstrap.vmName ?? "nil")"
+        )
+
+        // 14.8 JliSelfCheckResult 成功/失败摘要与日志字段如实区分。
+        let jliSuccess = JliSelfCheckResult(
+            outcome: .succeeded,
+            javaMajor: .java21,
+            javaVersion: "21.0.8",
+            realJavaHome: "/App Runtime/java-21-openjdk",
+            vmName: "OpenJDK 64-Bit Server VM",
+            rawOutput: "FCLCE_BOOTSTRAP_OK java.version=21.0.8",
+            returnCode: 0,
+            error: nil,
+            timestamp: Date(timeIntervalSince1970: 0)
+        )
+        let jliFailure = JliSelfCheckResult.failure(javaMajor: .java21, error: .launchReturned(139), returnCode: 139)
+        check(
+            "JliSelfCheckResult 摘要/日志字段如实区分成功与失败",
+            jliSuccess.summary().contains("结论=succeeded")
+                && jliSuccess.logFields()["outcome"] == "succeeded"
+                && jliFailure.summary().contains("结论=failed")
+                && jliFailure.logFields()["returnCode"] == "139"
+                && jliFailure.logFields()["errorReason"]?.isEmpty == false,
+            jliFailure.logFields()["errorReason"] ?? "nil"
+        )
+
         return results
     }
 }

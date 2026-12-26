@@ -8,7 +8,7 @@
 1. 在 GitHub Actions 的 `Build FCL-CE iOS IPA` 工作流下载 `FCL-CE-IPA` artifact。
 2. 解压得到 `FCL-CE.ipa`；该 IPA 已由 `ldid` 注入 `get-task-allow` 并对 `Runtime/**` 内的 Mach-O 逐个 `ldid -S`，完成 ad-hoc 签名。
 3. 构建细节见 `docs/BUILD_IPA.md`。
-4. **v0.3.4 R1 起**，IPA 内已内置运行时资产（4 套 JRE + 3 套 LWJGL + 5 类渲染库 + 许可文本 + `runtime-manifest.json`）：**解压后约 +500MB 量级**，首次安装与覆盖安装耗时、设备占用都会明显上升；`FCL-CE.entitlements` 另声明了 `extended-virtual-addressing` 与 `increased-memory-limit`（JVM 内存/地址空间前置，仅在侧载环境可能被接受，未经真机验证）。产物名不变：artifact `FCL-CE-IPA`，包内 `FCL-CE.ipa`。
+4. **v0.3.4 R1 起**，IPA 内已内置运行时资产（4 套 JRE + 3 套 LWJGL + 5 类渲染库 + 许可文本 + `runtime-manifest.json`）：**解压后约 +500MB 量级**，首次安装与覆盖安装耗时、设备占用都会明显上升；`FCL-CE.entitlements` 另声明了 `extended-virtual-addressing` 与 `increased-memory-limit`（JVM 内存/地址空间前置，仅在侧载环境可能被接受，未经真机验证）。**v0.3.5 R2.1 起**内置 JRE 还随包附带 `JliSelfCheck/fclce/Bootstrap.class` 并接入 JNI/JLI 自检链路（同样未真机验证）。产物名不变：artifact `FCL-CE-IPA`，包内 `FCL-CE.ipa`。
 
 ## 二、按系统档位安装
 
@@ -24,7 +24,7 @@
 
 - `JitManager.probe()` 当前**固定返回 `.requiresSideload`**，仅给出引导文案；真实探测为 `TODO(runtime spike)`。
 - `JitManager.openSystemJITGuide()` 会通过 URL scheme 发起跳转（仅调用系统，不注入 JIT）。
-- 未开启 JIT 时，游戏运行时会黑屏或极低帧率；本阶段游戏运行时**仍未接通**（v0.3.4 R1 只把 JRE / LWJGL / 渲染库内置进 IPA，JLI 启动、图形桥、输入桥都未接通），仅启动器模式不受影响，**本版不能进游戏**。
+- 未开启 JIT 时，游戏运行时会黑屏或极低帧率；本阶段游戏运行时**仍未接通**（v0.3.4 R1 把 JRE / LWJGL / 渲染库内置进 IPA；v0.3.5 R2.1 起内置 JRE 已进入 JNI/JLI 自检链路，但未真机验证；游戏启动、图形转译桥、输入桥仍未接通），仅启动器模式不受影响，**本版不能进游戏**。
 
 ## 四、更新提示（不提供应用内自更新）
 
