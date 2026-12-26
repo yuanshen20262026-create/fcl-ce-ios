@@ -44,7 +44,7 @@ final class HongshiTunnelEngine {
 
     enum Event: Equatable {
         case running(endpoint: String)
-        case log(line: String)
+        case log(String)
         case failed(reason: String)
         case stopped
     }
@@ -294,7 +294,7 @@ final class HongshiTunnelEngine {
                 }
                 let handshake = HongshiWireProtocol.dataHandshake(uuid: uuid, joinId: session.joinId)
                 connection.send(content: handshake, completion: .contentProcessed { [weak self] error in
-                    guard let self = self, let session = session,
+                    guard let self = self,
                           self.isCurrent(generation: gen),
                           self.sessions[ObjectIdentifier(session)] === session,
                           !session.closed else { return }
@@ -441,7 +441,7 @@ final class HongshiTunnelEngine {
                 session.gameTimeout?.cancel()
                 session.gameTimeout = nil
                 connection.send(content: firstChunk, completion: .contentProcessed { [weak self] error in
-                    guard let self = self, let session = session,
+                    guard let self = self,
                           self.isCurrent(generation: gen),
                           self.sessions[key] === session, !session.closed else { return }
                     if let error = error {
@@ -493,7 +493,7 @@ final class HongshiTunnelEngine {
                     return
                 }
                 game.send(content: data, completion: .contentProcessed { [weak self] sendError in
-                    guard let self = self, let session = session,
+                    guard let self = self,
                           self.isCurrent(generation: gen),
                           self.sessions[key] === session, !session.closed else { return }
                     if let sendError = sendError {
@@ -526,7 +526,7 @@ final class HongshiTunnelEngine {
                     return
                 }
                 tunnel.send(content: data, completion: .contentProcessed { [weak self] sendError in
-                    guard let self = self, let session = session,
+                    guard let self = self,
                           self.isCurrent(generation: gen),
                           self.sessions[key] === session, !session.closed else { return }
                     if let sendError = sendError {
