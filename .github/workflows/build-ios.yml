@@ -352,7 +352,7 @@ jobs:
             local version
             version=$(awk -F= '/^JAVA_VERSION=/{gsub(/"/, "", $2); print $2; exit}' "$base/release")
             if [ "$version" != "$expected" ]; then
-              echo "错误：$dir JAVA_VERSION=$version，期望 $expected"
+              echo "错误：${dir} JAVA_VERSION=${version}，期望 ${expected}"
               exit 1
             fi
             if [ ! -f "$base/$libjvm" ]; then
@@ -371,7 +371,7 @@ jobs:
           check_jre "java-25-openjdk" "25.0.4"   "lib/server/libjvm.dylib" "lib/libjli.dylib"
           JRE_COUNT=$(find "$RT/java_runtimes" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
           if [ "$JRE_COUNT" -ne 4 ]; then
-            echo "错误：JRE 目录数量为 $JRE_COUNT，期望 4"
+            echo "错误：JRE 目录数量为 ${JRE_COUNT}，期望 4"
             exit 1
           fi
 
@@ -458,17 +458,17 @@ jobs:
                 if [ ! -x "$f" ]; then
                   NON_EXEC_MACHO_COUNT=$((NON_EXEC_MACHO_COUNT + 1))
                   perm="$(ls -l "$f" 2>/dev/null | awk '{print $1}' || echo '???')"
-                  echo "错误：Mach-O 缺少可执行位：$f（权限 $perm）"
+                  echo "错误：Mach-O 缺少可执行位：${f}（权限 ${perm}）"
                 fi
                 ;;
             esac
           done < <(find "$RT" -type f -print0)
-          echo "Runtime Mach-O 总数：$EXEC_MACHO_COUNT；其中不可执行：$NON_EXEC_MACHO_COUNT"
+          echo "Runtime Mach-O 总数：${EXEC_MACHO_COUNT}；其中不可执行：${NON_EXEC_MACHO_COUNT}"
           if [ "$NON_EXEC_MACHO_COUNT" -ne 0 ]; then
-            echo "错误：$NON_EXEC_MACHO_COUNT 个 Mach-O 缺少可执行位，要求全部 chmod 755"
+            echo "错误：${NON_EXEC_MACHO_COUNT} 个 Mach-O 缺少可执行位，要求全部 chmod 755"
             exit 1
           fi
-          echo "OK  $EXEC_MACHO_COUNT 个 Mach-O 文件全部可执行"
+          echo "OK  ${EXEC_MACHO_COUNT} 个 Mach-O 文件全部可执行"
 
           echo "=== Lucida 字体剔除校验 ==="
           LUCIDA=$(find "$RT" -type f -iname 'Lucida*.ttf' -print -quit)
