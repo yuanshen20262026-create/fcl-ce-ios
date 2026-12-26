@@ -147,6 +147,7 @@ FCL-CE.app/
 | LWJGL natives | `natives/` 下 `liblwjgl.dylib`、`libglfw.dylib`、`liblwjgl_opengl.dylib`、`libopenal.dylib` 存在（每套 4 个） |
 | 渲染器文件 | 9 个文件逐一存在：`libgl4es_114.dylib`、`libMoltenVK.dylib`、`libOSMesa.8.dylib`、`libglapi.0.dylib`、`libvirgl_test_server.dylib`、`libEGL.framework/libEGL`、`libEGL.framework/Info.plist`、`libGLESv2.framework/libGLESv2`、`libGLESv2.framework/Info.plist` |
 | 架构 | 遍历 `Runtime/**` 所有 Mach-O，`lipo -archs` 必须为 `arm64` 或 `arm64e`（lipo 不可用时退回 `file` 判定 arm64）；`Runtime/` 下至少要找到 1 个 Mach-O，否则判失败 |
+| Mach-O 权限（可执行位） | 打包步骤（`Package unsigned IPA with ldid`）在 `cp -R runtime-build/runtime "$APP/Runtime"` 之后、`ldid` 签名循环之前，对 `$APP/Runtime` 下所有 `file -b` 判定为 `*Mach-O*` 的文件统一 `chmod 755`（`case` 匹配，不用 `file -b \| grep -q`，避免 `set -o pipefail` 下 SIGPIPE 误判），并打印处理个数；打包后校验再遍历 `Runtime/**` 所有 Mach-O，若任一 `[ ! -x "$f" ]` 则打印该文件路径与权限并 `exit 1`，全部可执行时打印 `OK  <N> 个 Mach-O 文件全部可执行`（修复背景：云端复核发现 170 个 Mach-O 中 117 个为 `0644`，如 `java-21-openjdk/lib/server/libjvm.dylib`、`renderers/libgl4es_114.dylib`，而 LWJGL natives 为 `0755`） |
 | Lucida | `find -iname 'Lucida*.ttf'` 必须为空，否则 `exit 1` |
 | 签名 | 主二进制 `ldid -SFCL-CE.entitlements`；`Runtime/` 下每个 Mach-O 逐一 `ldid -S`（ad-hoc，不注入主 entitlement），并打印签名个数 |
 | 汇总 | 打印 JRE 套数、renderers 顶层条目数、`Runtime` 总文件数、`Runtime` 解压大小、`Payload` 大小 |
@@ -204,7 +205,7 @@ FCL-CE.app/
 ```bash
 # 1) 看 CI 固定了什么（来源 URL / SHA-256 / 清理 / 校验）
 sed -n 37,237p .github/workflows/build-ios.yml     # 下载 + 解压 + Lucida 清理 + licenses + manifest
-sed -n 317,449p .github/workflows/build-ios.yml    # 打包后校验（JRE / LWJGL / 渲染器 / arm64 / Lucida / 签名）
+sed -n 335,490p .github/workflows/build-ios.yml    # 打包后校验（JRE / LWJGL / 渲染器 / arm64 / 可执行位 / Lucida / 签名）
 
 # 2) 看 App 侧静态清单与只读清点
 cat Runtime/EmbeddedRuntimeInventory.swift

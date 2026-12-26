@@ -288,6 +288,24 @@ jobs:
           rm -rf "$APP/Runtime"
           cp -R runtime-build/runtime "$APP/Runtime"
 
+          # v0.3.4 R1 修复：云端打包复核发现 .app/Runtime 下 170 个 Mach-O 中有 117 个权限为 0644
+          # （如 java-21-openjdk/lib/server/libjvm.dylib、renderers/libgl4es_114.dylib），缺可执行位；
+          # 而 LWJGL natives 是 0755。为避免后续 dlopen 受权限影响，此处对所有 Mach-O 统一 chmod 755，
+          # 且必须在 ldid 签名循环之前完成（签名与文件权限解耦，先落权限再签名）。
+          # 注意：`file -b | grep -q` 在 `set -o pipefail` 下可能因 grep 提前退出触发 SIGPIPE(141) 而误判；
+          # 先用 $() 取描述再 case 匹配，避免管道与提前退出（与下方签名循环同一写法）。
+          CHMOD_COUNT=0
+          while IFS= read -r -d '' f; do
+            desc="$(file -b "$f" || true)"
+            case "$desc" in
+              *Mach-O*)
+                chmod 755 "$f"
+                CHMOD_COUNT=$((CHMOD_COUNT + 1))
+                ;;
+            esac
+          done < <(find "$APP/Runtime" -type f -print0)
+          echo "已对 $CHMOD_COUNT 个 Runtime Mach-O 文件执行 chmod 755"
+
           # 可执行文件名从 Info.plist 读取（XcodeGen 默认与 productName 一致，即 FCL-CE）。
           # 注意：ldid 的 -S 选项与 entitlements 路径之间不能有空格，否则 entitlement 不会注入。
           EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist" || echo "FCL-CE")
@@ -428,6 +446,29 @@ jobs:
             exit 1
           fi
           echo "OK  $MACHO_COUNT 个 Mach-O 文件均含 arm64"
+
+          echo "=== 可执行位校验（Runtime 下所有 Mach-O 必须 chmod 755 后可执行） ==="
+          EXEC_MACHO_COUNT=0
+          NON_EXEC_MACHO_COUNT=0
+          while IFS= read -r -d '' f; do
+            desc="$(file -b "$f" || true)"
+            case "$desc" in
+              *Mach-O*)
+                EXEC_MACHO_COUNT=$((EXEC_MACHO_COUNT + 1))
+                if [ ! -x "$f" ]; then
+                  NON_EXEC_MACHO_COUNT=$((NON_EXEC_MACHO_COUNT + 1))
+                  perm="$(ls -l "$f" 2>/dev/null | awk '{print $1}' || echo '???')"
+                  echo "错误：Mach-O 缺少可执行位：$f（权限 $perm）"
+                fi
+                ;;
+            esac
+          done < <(find "$RT" -type f -print0)
+          echo "Runtime Mach-O 总数：$EXEC_MACHO_COUNT；其中不可执行：$NON_EXEC_MACHO_COUNT"
+          if [ "$NON_EXEC_MACHO_COUNT" -ne 0 ]; then
+            echo "错误：$NON_EXEC_MACHO_COUNT 个 Mach-O 缺少可执行位，要求全部 chmod 755"
+            exit 1
+          fi
+          echo "OK  $EXEC_MACHO_COUNT 个 Mach-O 文件全部可执行"
 
           echo "=== Lucida 字体剔除校验 ==="
           LUCIDA=$(find "$RT" -type f -iname 'Lucida*.ttf' -print -quit)
