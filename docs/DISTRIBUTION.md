@@ -6,8 +6,9 @@
 ## 一、拿到 IPA
 
 1. 在 GitHub Actions 的 `Build FCL-CE iOS IPA` 工作流下载 `FCL-CE-IPA` artifact。
-2. 解压得到 `FCL-CE.ipa`；该 IPA 已由 `ldid` 注入 `get-task-allow` 并完成 ad-hoc 签名。
+2. 解压得到 `FCL-CE.ipa`；该 IPA 已由 `ldid` 注入 `get-task-allow` 并对 `Runtime/**` 内的 Mach-O 逐个 `ldid -S`，完成 ad-hoc 签名。
 3. 构建细节见 `docs/BUILD_IPA.md`。
+4. **v0.3.4 R1 起**，IPA 内已内置运行时资产（4 套 JRE + 3 套 LWJGL + 5 类渲染库 + 许可文本 + `runtime-manifest.json`）：**解压后约 +500MB 量级**，首次安装与覆盖安装耗时、设备占用都会明显上升；`FCL-CE.entitlements` 另声明了 `extended-virtual-addressing` 与 `increased-memory-limit`（JVM 内存/地址空间前置，仅在侧载环境可能被接受，未经真机验证）。产物名不变：artifact `FCL-CE-IPA`，包内 `FCL-CE.ipa`。
 
 ## 二、按系统档位安装
 
@@ -23,7 +24,7 @@
 
 - `JitManager.probe()` 当前**固定返回 `.requiresSideload`**，仅给出引导文案；真实探测为 `TODO(runtime spike)`。
 - `JitManager.openSystemJITGuide()` 会通过 URL scheme 发起跳转（仅调用系统，不注入 JIT）。
-- 未开启 JIT 时，游戏运行时会黑屏或极低帧率；本阶段游戏运行时未集成，仅启动器模式不受影响。
+- 未开启 JIT 时，游戏运行时会黑屏或极低帧率；本阶段游戏运行时**仍未接通**（v0.3.4 R1 只把 JRE / LWJGL / 渲染库内置进 IPA，JLI 启动、图形桥、输入桥都未接通），仅启动器模式不受影响，**本版不能进游戏**。
 
 ## 四、更新提示（不提供应用内自更新）
 
@@ -34,9 +35,11 @@
 ## 五、卸载与数据
 
 - 卸载 App 会清除沙盒数据；重要实例、存档请先通过内置「诊断与反馈」导出或手动备份。
-- `Runtime/Vendor/**` 当前不含任何二进制，卸载无需额外清理运行时组件。
+- `Runtime/Vendor/**` 仍不含任何二进制（仅规范骨架）；但 **v0.3.4 R1 起 IPA 的 `Runtime/` 目录内含约 500MB 量级的运行时资产**，卸载 App 时随应用包一并删除，无需额外清理；仓库本身仍不存二进制（由 CI 在构建时按固定 SHA-256 下载注入）。
 
 ## 六、合规
 
 GPL-3.0；社区非官方版，与 FCL-Team 官方无关。原项目署名 FCL-Team。
 官方地址：https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5
+
+> v0.3.4 R1 起 IPA 内已内置第三方运行时资产（4 套 OpenJDK 派生 JRE + 3 套 LWJGL + 5 类渲染库）。用户 2026-12-26 明确选择「JRE 与渲染器全部内置」，覆盖了既有 Gate 1.5「JRE 不进 IPA」；但 OpenJDK 8 HotSpot 的 GPL-2.0-only 与本项目 GPL-3.0 的兼容风险、GPLv2 §3 源码/≥3 年书面要约义务**都未消除**。**仅侧载分发（TrollStore / AltStore），不进 App Store**；对外发布或商用前须取得专业开源律师书面意见。详见 `docs/RUNTIME_ASSETS.md`、`docs/THIRD_PARTY_NOTICES.md`、`docs/legal-openjdk-review.md` 第六节。

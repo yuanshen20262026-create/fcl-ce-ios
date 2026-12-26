@@ -1,13 +1,16 @@
-# Runtime 层说明（M2 + M3 本体 + M4/M5 代码链路：真实 Metal 成帧 + JIT 探测 + JNI 1.8 ABI + 显示桥/转译链/几何自检 + `.minecraft` 纯函数解析）
+# Runtime 层说明（M2 + M3 本体 + M4/M5 代码链路 + v0.3.4 R1 内置运行时资产）
 
 本目录是**运行时封装层**，由 Swift 侧独立设计，向上（`Features` / `Core`）暴露稳定协议，向下隔离 `Runtime/Vendor/**` 的第三方基础设施。
 
-## 当前状态（M2 已实现 + M3 前置已实现 + M3 本体已实现 + M4/M5 代码链路已实现）
+## 当前状态（M2/M3/M4/M5 代码链路已实现 + v0.3.4 R1 起运行时二进制由 CI 注入 IPA）
 
-以下文件均为**纯原创 Swift 代码 + Apple 系统公开 API**，云端编译验证 iOS 15 / Swift 5.9 兼容，但**不启动任何游戏进程、不宣称游戏可玩、不随包附带任何第三方二进制、不 dlopen 真实 GL4ES/MetalANGLE/MoltenVK/LWJGL/libjvm**：
+> **v0.3.4 R1 变更（2026-12-26）**：按用户明确决定（「JRE 与渲染器全部内置」，覆盖既有 Gate 1.5「JRE 不进 IPA」），4 套 JRE（8/17/21/25）、3 套 LWJGL（3.3.3/3.3.6/3.4.1）、5 类渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）共 12 项由 **CI 按固定 SHA-256 下载并注入 IPA 的 `Runtime/` 目录**（仓库不存二进制）。**R1 只完成打包**：JLI 启动链、图形转译桥、输入注入桥仍全部未接通，`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`isGameRuntimeReady()` 仍恒 `false`，**本版不能进游戏、未真机验证**。清单/落点/校验值见 `docs/RUNTIME_ASSETS.md`，法务变化见 `docs/THIRD_PARTY_NOTICES.md` 与 `docs/legal-openjdk-review.md` 第六节。
+
+以下文件均为**纯原创 Swift 代码 + Apple 系统公开 API**，云端编译验证 iOS 15 / Swift 5.9 兼容，但**不启动任何游戏进程、不宣称游戏可玩、不 dlopen 已内置的 GL4ES/MetalANGLE/MoltenVK/LWJGL/libjvm/libjli**（原生库已随包内置，但没有任何调用路径接通）：
 
 | 文件 | 职责 | 当前行为 |
 |---|---|---|
+| `EmbeddedRuntimeInventory.swift` | **R1 新增**：内置运行时资产清单 + 只读清点 | `EmbeddedRuntimeCatalog` 恰好 12 项（4 JRE + 3 LWJGL + 5 渲染器，含 id / 版本 / 许可证 / 类别 / 落点 / 必备路径 / 来源 URL）；`EmbeddedRuntimeInventoryInspector.inspect()` 递归统计文件数与字节数、校验必备路径、解析 JRE `release` 的 `JAVA_VERSION` 并判定一致性；**只读，不 dlopen、不启动任何进程**；摘要文案固定声明「R1 仅完成打包，JLI 启动与图形/输入桥尚未接通，本版不能进游戏、未真机验证」 |
 | `RuntimeBridge.swift` | 运行时启停协议 `RuntimeBridging` + 错误模型 `RuntimeUnavailability` | `status()` 恒 `.notIntegrated`；`start()` 恒返回 `.failure(FclError RUNTIME_NOT_INTEGRATED)` 并附真实能力摘要；新增 `probeM4Chain()` / `probeM5Chain()`；保留 `probeJniChain()` / `runJniSelfCheck(request:completion:)`；`capability()` 聚合探测证据（`gameplaySubsystemsReady=false`，`isGameRuntimeReady()` 恒 false） |
 | `RuntimeCapability.swift` | 能力快照 + `JniChainStatus` + `SubsystemChainStatus` | 新增 `displayChainStatus` / `minecraftChainStatus`（本轮恒 `.codeReadyUnverified`）与 `displayDetail` / `minecraftDetail`；严格区分「代码链路已实现未真机验证」与「真机已验证」；`isGameRuntimeReady()` 恒 false |
 | `DisplayBridge.swift` | **M4 新增**：显示桥契约 + 输入转发契约 + `IntegrationStatus` | 纯声明与纯值类型：`DisplaySurfaceHandle`（不透明 token）、`DisplayBindingContract`（`integrationStatus=.notIntegrated`）、`DisplayBridge` 协议、`DisplayBridgeProposal`、`DisplayInputForwardingContract`（`injectionEnabled=false`，仅 `KeycodeMap` 契约映射）；**不 dlopen、不 dlsym、不调用 native、不注入游戏** |
@@ -25,11 +28,11 @@
 | `JniAbi.swift` | **M3 本体**：JNI 1.8 ABI 纯 Swift 原创声明 | 不依赖任何 `jni.h` / bridging header / 构建配置改动；`MemoryLayout` 运行时断言锁死布局；`dlopen`/`dlsym`/`dlclose`/`dlerror` 解析 `JNI_CreateJavaVM` |
 | `JvmLauncher.swift` | **M3 本体**：JNI 拉起 JVM 并执行最小 Java 字节码 | 专有串行后台队列编排；`JNI_CreateJavaVM` → `GetVersion` 自证门控 → 最小 JDK 引导类字节码自检 → `DestroyJavaVM`；所有失败路径显式返回 `JniLaunchError` |
 | `JitManager.swift` | JIT 真实探测与引导 | `probeDetailed()` 用 `sysctl` + `mmap(MAP_JIT)`/`mprotect` 可执行页探测，失败保守降级 |
-| `JreAssetCatalog.swift` | JRE 运行时资产清单 + SHA-256 校验 + 部署路径规划 | 收录 `jre8-99f3f8b` 的 Zero / Half-JIT 元数据；`verify(data:matches:)` 纯函数校验；**不下载、不解压、不打包** |
+| `JreAssetCatalog.swift` | JRE 运行时资产清单 + SHA-256 校验 + 部署路径规划（**历史 M3 前置，保留为参考**） | 收录 `jre8-99f3f8b` 的 Zero / Half-JIT 元数据；`verify(data:matches:)` 纯函数校验；**不下载、不解压、不加载任何 dylib**。R1 起 4 套 JRE 已随 IPA 内置，实际清点见 `EmbeddedRuntimeInventory.swift` |
 
 `Core/Services/LaunchService.swift` 新增 `previewGameCommand(...)` / `LaunchPreview`（纯函数衔接 `assembleJvmArguments` + M5 classpath/主类/游戏参数占位符展开，认证占位符一律 `<REDACTED_AT_LAUNCH>`），`launch()` 仍返回 `.runtimeNotIntegrated`。
 
-`Runtime/Vendor/**` 已建立 JRE / GL4ES / MoltenVK / SDL / OpenALSoft 五类组件的规范骨架，**不含任何二进制**；本轮仅按法务复核更新合规文本，未改动任何符号引用。
+`Runtime/Vendor/**` 仍只建立 JRE / GL4ES / MoltenVK / SDL / OpenALSoft 五类组件的规范骨架（`README.md` / `VERSION` / `NOTICE`），**仓库内不含任何二进制或源码**；R1 起实际二进制由 CI 按固定 SHA-256 下载注入 IPA 的 `Runtime/`（不入库、不落在 `Runtime/Vendor/**`）。
 
 ## M3 本体关键 ABI 事实与更正（洁净室原创）
 
@@ -44,7 +47,7 @@
 
 - **M4 几何自检 ≠ MC 方块渲染**：`CubeRenderer` 只绘制带深度测试的自转单色立方体，证明「Metal 管线可画带深度的几何体」，**不是** Minecraft 方块、不是游戏画面。UI、日志、`accessibilityLabel` 均如实标注「M4 几何自检，非游戏画面 / 非 MC 方块」。真机 V7 验收的是 GL4ES→MetalANGLE 转译路径下的立方体，与本轮纯 Metal 几何自检是**两条不同链路**，不可混淆。
 - **M5 纯函数 ≠ 已加载 `.minecraft`**：自检页用内置最小样例 JSON 演示 `VersionJsonLoader` → `ClasspathBuilder` → `AssetIndexLoader` → `LaunchService.previewGameCommand` 输出确定性结果；不读真实 `.minecraft`、不下载、不进入主菜单；样例数据一律标注「样例数据，非真实 .minecraft，未启动游戏」。iOS 无官方 natives classifier，`PlatformContext.iosBeta` 按 `osx` Beta 近似并在告警中标注须 V9 真机校验。
-- **合规红线（最高优先级）**：`docs/legal-openjdk-review.md` §2.6.1 明确否定 IPA 内打包任何第三方二进制。本轮 `DisplayBindingContract.integrationStatus = .notIntegrated`、`GraphicsTranslationChain.anyBinaryBundled = false`，不打包 JRE/GL4ES/MetalANGLE/MoltenVK/LWJGL 任何一个二进制，不 `dlopen` 真实图形库；Vendor 依赖清单按实测 SPDX 登记（MetalANGLE=BSD-3-Clause、freetype 选 FTL、OpenAL Soft=LGPL-2.0-or-later、Lucida 字体禁止引入）。
+- **合规红线（历史记录，其中「IPA 内不打包第三方二进制」已被覆盖）**：`docs/legal-openjdk-review.md` §2.6.1 曾明确否定 IPA 内打包任何第三方二进制；**2026-12-26 用户明确选择「JRE 与渲染器全部内置」，覆盖了 Gate 1.5（JRE 不进 IPA）**，因此 M4/M5 当时的约束口径不再是现在的约束口径。**当前事实**：原生库已随包内置（`GraphicsTranslationChain.anyBinaryBundled` 如实改为 `true`），但 `DisplayBindingContract.integrationStatus` 仍 `.notIntegrated`、`GraphicsTranslationChain.integrated` 仍 `.notIntegrated`，**仍然不 `dlopen` 任何一个已内置图形库 / `libjvm` / `libjli`**；Vendor 依赖清单按实测 SPDX 登记（MetalANGLE=BSD-3-Clause、freetype 须选 FTL、OpenAL Soft=LGPL-2.0-or-later、Lucida 字体禁止引入且已由 CI 强制剔除）。**GPL-2.0-only 与 GPL-3.0 的兼容风险、GPLv2 §3 义务均未消除。**
 - **禁止静默成功不变量**：`RuntimeBridge.start()` 恒 `.failure`、`status()` 恒 `.notIntegrated`；`RuntimeCapability.isGameRuntimeReady()` 因 `gameplaySubsystemsReady=false` 恒 `false`；`displayChainStatus` / `minecraftChainStatus` 恒 `.codeReadyUnverified`，只有真机 V7–V11 通过后才能由真机证据驱动为 `.verifiedOnDevice`；Metal 资源创建/深度纹理失败一律 `.pipelineFailed` + error 日志；JSON 解析失败显式返回 `MinecraftDataError`。
 - **自检页区分两级状态**：`Features/Settings/RuntimeSelfCheckView.swift` 提供「M4 渲染链路」（M2/M4 模式切换、显示桥契约、转译链节点、输入转发契约）与「M5 .minecraft 加载」（目录布局、样例链路、命令行预览）卡片；**不提供假的「一键运行游戏」按钮**。
 
@@ -58,6 +61,6 @@
 6. **V9（文件系统权限）**：`.minecraft` 落在 `Application Support/FCL-CE/.minecraft`，JVM `-Duser.home/-Duser.dir` 重定向；核实 `osx` natives 近似是否可用。
 7. **V10（音频，可选）**：OpenAL-soft CoreAudio 后端初始化。
 8. **V11（.minecraft 加载）**：放真实版本（如 1.12.2）→ 解析版本 JSON / Classpath / Asset 闭包 → 进入主菜单并能新建世界。
-9. **法务 Gate 1–3**（`docs/legal-openjdk-review.md` 第三节）：JRE 不进 IPA、用户按需独立下载；剔除 8 个 Lucida 专有字体；核实上游基线冲突；满足 GPLv2 §1/§2/§3 与 ≥3 年书面要约；商用/上架前取得专业开源律师书面意见。
+9. **法务 Gate 1–3**（`docs/legal-openjdk-review.md` 第三节 + 第六节）：~~JRE 不进 IPA、用户按需独立下载~~（**Gate 1.5 已被 2026-12-26 用户决定覆盖，R1 起 JRE 随 IPA 内置**）；剔除 Lucida 专有字体（R1 已由 CI 强制删除并校验为 0）；核实上游基线（R1 用的 `Witch-Launcher/JDK-Java_iOS` release `jre-runtimes-20261108` 的对应源码范围仍未锁定）；满足 GPLv2 §1/§2/§3 与 ≥3 年书面要约（**未落实**）；商用/上架前取得专业开源律师书面意见（**未取得**）。
 
-> 未通过真机 V1–V11 与法务 Gate 1–3 前，不宣称游戏运行时可用。当前交付为「M2 底层能力真实实现 + M3 前置资产清单与参数拼装 + M3 本体 JNI ABI 代码链路 + M4/M5 纯原创代码链路」：`RuntimeBridge.start()` 恒失败、`status()` 恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 恒 `false`、`displayChainStatus`/`minecraftChainStatus` 恒 `.codeReadyUnverified`；能力位 ≠ 可运行，禁止静默成功。GPL-3.0；保留 FCL-Team 署名；社区非官方版；洁净室原创。
+> 未通过真机 V1–V11 与法务 Gate 1–3 前，不宣称游戏运行时可用。当前交付为「M2 底层能力真实实现 + M3 前置资产清单与参数拼装 + M3 本体 JNI ABI 代码链路 + M4/M5 纯原创代码链路 + **v0.3.4 R1 内置运行时资产（12 项，只打包不加载）**」：`RuntimeBridge.start()` 恒失败、`status()` 恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 恒 `false`、`displayChainStatus`/`minecraftChainStatus` 恒 `.codeReadyUnverified`；能力位 ≠ 可运行，禁止静默成功。**R1 之后仍然没有接通 JLI 启动链、图形转译桥与输入注入桥，本版不能进游戏、未真机验证。** GPL-3.0；保留 FCL-Team 署名；社区非官方版；洁净室原创。

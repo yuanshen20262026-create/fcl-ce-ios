@@ -6,9 +6,21 @@
 	 get-task-allow：允许调试器附加，是 JIT 的前置 entitlement 之一。
 	 本壳仅声明该能力；真正生效需要 TrollStore / AltStore 等侧载环境，
 	 App Store 分发不可用（JIT、模拟器执行、GPL 三重障碍）。
-	 T03 运行时接入时可按需增加动态 JIT 相关能力，仍须在侧载环境验证。
 	-->
 	<key>get-task-allow</key>
+	<true/>
+	<!--
+	 v0.3.4 R1（JRE 随 IPA 内置）：JVM 需要更大的虚拟地址空间与内存上限，
+	 因此声明以下两项内核 entitlement：
+	   - extended-virtual-addressing：扩展虚拟地址空间（JVM 预留堆/元空间需要）；
+	   - increased-memory-limit：提高单进程内存上限（高于默认 jetsam 限制）。
+	 说明：这两项仅在侧载 / TrollStore 环境下可能被内核接受（依赖 ad-hoc 签名 + 可信签名方），
+	 仍依赖 get-task-allow + TrollStore / StikDebug 开启 JIT；不加 no-sandbox 等私有/越权权限。
+	 本版仅内置 JRE 与渲染库、JLI 启动与图形/输入桥尚未接通，不能进游戏、未真机验证。
+	-->
+	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
+	<true/>
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
 	<true/>
 </dict>
 </plist>

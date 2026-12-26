@@ -18,16 +18,16 @@
 4. 引入新组件时，必须同步更新根目录 `docs/THIRD_PARTY_NOTICES.md`（组件名 / 版本 / 许可证 / 源码地址 / 修改点）。
 5. 禁止复制粘贴、改写变量名或逐行翻译任何 FCL / FCL-Team / Pojav / Amethyst 的启动器业务源码。
 
-## 当前状态（Batch E）
+## 当前状态（Batch E 骨架；v0.3.4 R1 起二进制由 CI 注入 IPA 的 `Runtime/`）
 
-**本工程未引入任何第三方运行时依赖，未打包任何二进制。**
+**本目录（`Runtime/Vendor/**`）仍然不含任何第三方二进制或源码，只有规范骨架。** 但请注意现状已经变化：**v0.3.4 R1 起，第三方运行时二进制由 CI 按固定 SHA-256 下载并注入 IPA 的 `Runtime/` 目录**（`Runtime/java_runtimes/`、`Runtime/lwjgl/`、`Runtime/renderers/`），**仓库不存二进制**，也不落在 `Runtime/Vendor/**`。清单、落点与校验值见 `docs/RUNTIME_ASSETS.md`。
 
 已建立五类组件的**规范骨架**，每类各含 `README.md` / `VERSION` / `NOTICE` 三个文件，共 15 个：
 
 - `JRE/` — arm64 / arm64e 开源 Java 运行时（OpenJDK 派生）
 - `GL4ES/` — OpenGL ES 兼容层
 - `MoltenVK/` — Vulkan → Metal 转译层
-- `SDL/` — 窗口 / 输入 / 音频抽象
-- `OpenALSoft/` — 软件音频实现
+- `SDL/` — 窗口 / 输入 / 音频抽象（仍未引入）
+- `OpenALSoft/` — 软件音频实现（R1 起随 LWJGL natives 的 `libopenal.dylib` 一并内置）
 
-上述骨架中的 `VERSION` 均为 `PENDING`，`NOTICE` 为空声明；`LICENSE` 与 `SOURCE_URL` 需在真机 spike 选定具体组件后补齐。在此之前，本目录不含任何第三方代码或二进制。组件登记与 GPL-3.0 合规说明见 `docs/THIRD_PARTY_NOTICES.md`。
+上述骨架中的 `VERSION` 均为 `PENDING`，`NOTICE` 为空声明；`LICENSE` 与 `SOURCE_URL` 需在选定具体组件/核实基线后补齐。**本目录不含任何第三方代码或二进制**；已内置的 12 项资产登记在 `docs/THIRD_PARTY_NOTICES.md`（含 GPL-3.0 合规说明与未落实义务），许可文本随包落盘在 `Runtime/licenses/`。

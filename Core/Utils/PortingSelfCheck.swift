@@ -1268,6 +1268,80 @@ enum PortingSelfCheck {
             tailResult ?? "nil"
         )
 
+        // 13. v0.3.4 R1：内置运行时资产清单（纯函数，无文件 IO）。
+
+        // 13.1 清单恰好 12 项且分类为 4 JRE + 3 LWJGL + 5 渲染器。
+        let runtimeAssets = EmbeddedRuntimeCatalog.expectedAssets
+        let runtimeJireCount = runtimeAssets.filter { $0.kind == .jre }.count
+        let runtimeLwjglCount = runtimeAssets.filter { $0.kind == .lwjgl }.count
+        let runtimeRendererCount = runtimeAssets.filter { $0.kind == .renderer }.count
+        check(
+            "内置运行时清单恰好 12 项（4 JRE + 3 LWJGL + 5 渲染器）",
+            runtimeAssets.count == 12
+                && runtimeJireCount == 4
+                && runtimeLwjglCount == 3
+                && runtimeRendererCount == 5,
+            "共 \(runtimeAssets.count) 项：JRE \(runtimeJireCount) / LWJGL \(runtimeLwjglCount) / 渲染器 \(runtimeRendererCount)"
+        )
+
+        // 13.2 id 唯一、license 与 source 非空、requiredPaths 非空、JRE 均含 libjvm.dylib 与 release。
+        let runtimeIDs = runtimeAssets.map { $0.id }
+        let runtimeJREs = runtimeAssets.filter { $0.kind == .jre }
+        let runtimeFieldsValid = runtimeAssets.allSatisfy { asset in
+            !asset.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !asset.license.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !asset.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !asset.relativePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !asset.requiredPaths.isEmpty
+        }
+        let runtimeJREDylibsValid = runtimeJREs.allSatisfy { asset in
+            asset.requiredPaths.contains("lib/server/libjvm.dylib")
+                && asset.requiredPaths.contains("release")
+        }
+        check(
+            "内置运行时清单 id 唯一、字段非空且 JRE 均含 release 与 libjvm.dylib",
+            Set(runtimeIDs).count == runtimeIDs.count
+                && runtimeFieldsValid
+                && runtimeJREs.count == 4
+                && runtimeJREDylibsValid,
+            "id=\(runtimeIDs.joined(separator: ","))"
+        )
+
+        // 13.3 jre8 的 jli 路径为 lib/jli/libjli.dylib；jre17/21/25 为 lib/libjli.dylib。
+        let jre8JliPath = EmbeddedRuntimeCatalog.jre8.requiredPaths.first { $0.hasSuffix("libjli.dylib") }
+        let jre17JliPath = EmbeddedRuntimeCatalog.jre17.requiredPaths.first { $0.hasSuffix("libjli.dylib") }
+        let jre21JliPath = EmbeddedRuntimeCatalog.jre21.requiredPaths.first { $0.hasSuffix("libjli.dylib") }
+        let jre25JliPath = EmbeddedRuntimeCatalog.jre25.requiredPaths.first { $0.hasSuffix("libjli.dylib") }
+        let expectedJREVersions = runtimeJREs.map { EmbeddedRuntimeCatalog.expectedJavaVersion(for: $0) ?? "" }
+        check(
+            "内置 JRE 的 libjli 路径与 JAVA_VERSION 预期正确（8 用 lib/jli，17/21/25 用 lib）",
+            jre8JliPath == "lib/jli/libjli.dylib"
+                && jre17JliPath == "lib/libjli.dylib"
+                && jre21JliPath == "lib/libjli.dylib"
+                && jre25JliPath == "lib/libjli.dylib"
+                && expectedJREVersions == ["1.8.0_472", "17.0.20", "21.0.8", "25.0.4"],
+            "jli=\(jre8JliPath ?? "nil") / \(jre17JliPath ?? "nil")；版本=\(expectedJREVersions.joined(separator: ","))"
+        )
+
+        // 13.4 parseRelease：解析 KEY="VALUE"、忽略注释、支持无引号值。
+        let releaseSample = """
+        # comment line
+        IMPLEMENTOR="OpenJDK"
+
+        JAVA_VERSION="21.0.8"
+        OS_ARCH=aarch64
+        """
+        let parsedRelease = EmbeddedRuntimeCatalog.parseRelease(releaseSample)
+        check(
+            "parseRelease 解析引号值、无引号值并忽略注释与空行",
+            parsedRelease["JAVA_VERSION"] == "21.0.8"
+                && parsedRelease["IMPLEMENTOR"] == "OpenJDK"
+                && parsedRelease["OS_ARCH"] == "aarch64"
+                && parsedRelease["# comment line"] == nil
+                && parsedRelease.count == 3,
+            "keys=\(parsedRelease.keys.sorted().joined(separator: ","))"
+        )
+
         return results
     }
 }

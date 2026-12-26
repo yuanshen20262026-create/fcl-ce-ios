@@ -37,7 +37,7 @@ struct GraphicsChainNode: Equatable {
     var vendor: VendorComponentRequirement? = nil
     var status: IntegrationStatus = .notIntegrated
 
-    /// 节点说明（含未集成/未打包二进制事实）。
+    /// 节点说明（含未接通桥接/原生库已随包内置事实）。
     func note() -> String {
         var text = "\(order). \(stageName)：\(apiFrom) → \(apiTo)（\(status.displayText)）"
         if let vendor = vendor {
@@ -49,17 +49,18 @@ struct GraphicsChainNode: Equatable {
     }
 }
 
-/// 结构化图形转译链（M4）：内建法务结论 `integrated=.notIntegrated` / `anyBinaryBundled=false`。
+/// 结构化图形转译链（M4）：内建结论 `integrated=.notIntegrated`（转译桥未接通）。
+/// v0.3.4 R1 起原生库已随包内置，`anyBinaryBundled=true` 如实反映打包事实，但仍不等于可运行。
 struct GraphicsTranslationChain: Equatable {
     var backend: RendererBackend
     var nodes: [GraphicsChainNode]
     var vendorRequirements: [VendorComponentRequirement]
     var integrated: IntegrationStatus = .notIntegrated
-    var anyBinaryBundled: Bool = false
+    var anyBinaryBundled: Bool = true
 
-    /// 诚实说明：未集成、未打包任何二进制，与 M4 纯 Metal 几何自检是两条链路。
+    /// 诚实说明：原生库已随包内置（R1），但转译桥未接通、未集成；与 M4 纯 Metal 几何自检是两条链路。
     func honestNote() -> String {
-        return "图形转译链未集成、未打包任何第三方二进制；M4 几何自检为纯 Metal 代码路径（非游戏画面 / 非 MC 方块），须真机侧载 + 部署合规 JRE/图形库后验证"
+        return "渲染库原生库已随包内置（R1：GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virgl），但图形转译桥尚未接通、integrated 仍 .notIntegrated；M4 几何自检为纯 Metal 代码路径（非游戏画面 / 非 MC 方块）；须接通桥接并真机侧载验证，本版仍不能进游戏、未真机验证"
     }
 
     /// 人类可读摘要。
@@ -90,45 +91,45 @@ final class RendererPolicy {
         return .auto
     }
 
-    /// 后端的可读说明（同步「未集成、未打包任何二进制」诚实文案）。
+    /// 后端的可读说明（同步「原生库已随包内置（R1），转译桥未接通」诚实文案）。
     func note(for backend: RendererBackend) -> String {
         switch backend {
         case .auto:
-            return "自动选择（转译链未集成、未打包任何二进制，需真机 spike 验证）"
+            return "自动选择（渲染库已随包内置（R1），但转译桥未接通、未集成；须真机验证，本版仍不能进游戏）"
         case .gl4es:
-            return "GL4ES 兼容层（MIT，未集成、未打包任何二进制；须真机侧载 + 部署图形库后验证）"
+            return "GL4ES 兼容层（MIT，libgl4es_114.dylib 已随包内置（R1）；转译桥未接通，须真机验证）"
         case .moltenVK:
-            return "MoltenVK 转译（Apache-2.0，Khronos 已弃用、社区维护；未集成、未打包任何二进制）"
+            return "MoltenVK 转译（Apache-2.0，libMoltenVK.dylib 已随包内置（R1）；Khronos 已弃用、社区维护；转译桥未接通）"
         case .zink:
-            return "Zink 实验后端（未集成、未打包任何二进制，需真机 spike）"
+            return "Zink 实验后端（Mesa OSMesa 已随包内置（R1）；转译桥未接通，需真机验证）"
         case .software:
-            return "软件渲染降级（仅启动器模式，未集成、未打包任何二进制）"
+            return "软件渲染降级（仅启动器模式；渲染库已随包内置（R1）但转译桥未接通）"
         }
     }
 
     /// 按后端返回 OpenGL → GL4ES → MetalANGLE / MoltenVK → Metal 的有序节点与 Vendor 依赖清单。
-    /// 所有节点与依赖均为 `.notIntegrated`，`anyBinaryBundled` 恒 false。
+    /// 所有节点与依赖均为 `.notIntegrated`（转译桥未接通）；原生库随包内置使 `anyBinaryBundled=true`。
     func chain(for backend: RendererBackend) -> GraphicsTranslationChain {
         let gl4es = VendorComponentRequirement(
             name: "GL4ES",
             spdxLicense: "MIT",
             sourceURL: "https://github.com/ptitSeb/gl4es",
             status: .notIntegrated,
-            complianceNote: "保留版权声明与 MIT 全文；未打包任何二进制"
+            complianceNote: "保留版权声明与 MIT 全文；二进制已随包内置（R1，见 docs/RUNTIME_ASSETS.md）"
         )
         let metalANGLE = VendorComponentRequirement(
             name: "MetalANGLE",
             spdxLicense: "BSD-3-Clause",
             sourceURL: "https://github.com/kakashidinho/metalangle",
             status: .notIntegrated,
-            complianceNote: "实测 BSD-3-Clause（非 T03 所记 BSD-2.0）；保留三条款与非背书声明；未打包任何二进制"
+            complianceNote: "实测 BSD-3-Clause（非 T03 所记 BSD-2.0）；保留三条款与非背书声明；二进制已随包内置（R1）"
         )
         let moltenVK = VendorComponentRequirement(
             name: "MoltenVK",
             spdxLicense: "Apache-2.0",
             sourceURL: "https://github.com/KhronosGroup/MoltenVK",
             status: .notIntegrated,
-            complianceNote: "Khronos 已弃用、社区维护；保留 LICENSE + NOTICE + 专利条款；未打包任何二进制"
+            complianceNote: "Khronos 已弃用、社区维护；保留 LICENSE + NOTICE + 专利条款；二进制已随包内置（R1）"
         )
 
         let openGLNode = GraphicsChainNode(
@@ -202,7 +203,7 @@ final class RendererPolicy {
             nodes: nodes,
             vendorRequirements: vendors,
             integrated: .notIntegrated,
-            anyBinaryBundled: false
+            anyBinaryBundled: true
         )
     }
 }

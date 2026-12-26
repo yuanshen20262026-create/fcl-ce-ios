@@ -37,10 +37,16 @@ struct RuntimeSelfCheckView: View {
     @State private var m5Warnings: [String] = []
     @State private var localScanResult: LocalScanResult? = nil
 
+    // v0.3.4 R1 内置运行时资产清点（仅在 reloadAll 刷新，不在视图初始化时同步扫描；扫描在后台队列执行）
+    @State private var embeddedRuntimeReport: EmbeddedRuntimeInventoryReport? = nil
+    // 清点请求序号：仅用于丢弃过期回写，避免重复触发 reloadAll 时旧结果覆盖新结果
+    @State private var embeddedRuntimeScanSequence: Int = 0
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 honestyBanner
+                embeddedRuntimeCard
                 m4RenderChainCard
                 jitCard
                 jreAssetCard
@@ -66,7 +72,7 @@ struct RuntimeSelfCheckView: View {
 
     // MARK: - v0.3.0 移植自检（纯函数断言）
 
-    /// 把 v0.3.0~v0.3.3.1 纯函数断言直接展示出来：UI 缩放六档映射、摇杆疾跑阈值/键值、
+    /// 把 v0.3.0~v0.3.4 纯函数断言直接展示出来：内置运行时资产清单（R1）与既有断言、UI 缩放六档映射、摇杆疾跑阈值/键值、
     /// 旧布局与分享码兼容、快照回退、诊断报告、模组清单解析、Java 推荐、世界 level.dat 解析、
     /// gzip/NBT 往返、游戏规则逻辑与写回保序、资源包/光影扫描判定、渲染器兼容规则、日志尾部增量、Keychain JSON、
     /// 红石节点规范化/官方 JSON 解析回退/延迟排序/迁移、红石隧道协议与真实状态、公网地址解析与失败诊断、
@@ -76,7 +82,7 @@ struct RuntimeSelfCheckView: View {
         let assertions = PortingSelfCheck.assertions()
         let passed = assertions.filter { $0.passed }.count
         return VStack(alignment: .leading, spacing: 8) {
-            Label("v0.3.3.1 移植自检（红石隧道协议 / 联机房间码 / 地址解析与诊断 / 端口候选 / 陶瓦特供状态机 / 联机日志）", systemImage: "checkmark.seal")
+            Label("v0.3.4 移植自检（内置运行时资产清点 / 红石隧道协议 / 联机房间码 / 地址解析与诊断 / 端口候选 / 陶瓦特供状态机 / 联机日志）", systemImage: "checkmark.seal")
                 .font(.headline)
             Text("\(passed)/\(assertions.count) 通过")
                 .font(.subheadline.bold())
@@ -103,12 +109,62 @@ struct RuntimeSelfCheckView: View {
 
     private var honestyBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("M4/M5 代码链路已实现，但真机未验证、仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
+            Label("v0.3.4 R1：运行时组件已随包内置，但桥接未接通、仍不能进游戏、未真机验证", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("M4 提供显示桥契约、结构化图形转译链与最小立方体几何自检（非 MC 方块 / 非游戏画面），立方体可由输入事件驱动旋转（仅作用于自检，未注入游戏）；M5 提供版本 JSON 解析、Classpath 展开、Asset 闭包与命令行预览（样例数据 + 本地 .minecraft 只读扫描，未启动游戏）。全程零第三方二进制、不 dlopen 真实图形库、未注入游戏。须真机侧载 + 部署合规 JRE/图形库后验证；start() 仍失败、status() 恒为 .notIntegrated、isGameRuntimeReady() 恒 false，不宣称游戏可玩。")
+            Text("v0.3.4 R1 已将 JRE 8/17/21/25、GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl 与 LWJGL 原生库随 IPA 内置（第三方组件，见许可声明）；但 JLI 启动、图形/输入桥尚未接通，仍不能进游戏、未真机验证；M4 显示桥契约与最小立方体几何自检（非 MC 方块 / 非游戏画面，输入事件仅驱动自检立方体、未注入游戏）与 M5 版本 JSON 解析 / Classpath / Asset 闭包 / 命令行预览（样例数据 + 本地 .minecraft 只读扫描，未启动游戏）均为纯代码链路。start() 仍失败、status() 仍为 .notIntegrated、isGameRuntimeReady() 仍为 false。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: - v0.3.4 R1 内置运行时资产清点
+
+    /// 清点 IPA 内 `Runtime/` 下的 12 项第三方资产（4 JRE + 3 LWJGL + 5 渲染器）。
+    /// 只在 reloadAll 刷新一次；只读统计 + 解析 JRE `release`，不 dlopen、不启动任何进程。
+    private var embeddedRuntimeCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("内置运行时资产（R1：JRE + 渲染库已打进 IPA）", systemImage: "shippingbox")
+                .font(.headline)
+            if let report = embeddedRuntimeReport {
+                Text("\(report.bundledCount)/\(report.assets.count) 项完整 · 共 \(report.totalFiles) 个文件 / \(EmbeddedRuntimeAssetStatus.formattedBytes(report.totalBytes))")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(report.isComplete ? Color.green : Color.orange)
+                Text(report.summary())
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                ForEach(report.assets, id: \.asset.id) { status in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(status.isComplete ? "✓" : "✗") \(status.asset.displayName) · \(status.asset.version)")
+                            .font(.caption)
+                            .foregroundStyle(status.isComplete ? Color.secondary : Color.orange)
+                        Group {
+                            Text("许可证：\(status.asset.license) · 类别：\(status.asset.kind.displayName)")
+                            Text("落点：Runtime/\(status.asset.relativePath) · 文件数：\(status.fileCount) / \(EmbeddedRuntimeAssetStatus.formattedBytes(status.totalBytes))")
+                            if let detected = status.detectedVersion, !detected.isEmpty {
+                                Text("release JAVA_VERSION：\(detected)（预期 \(EmbeddedRuntimeCatalog.expectedJavaVersion(for: status.asset) ?? "未知")，一致性：\(status.versionMatchesExpectation ? "一致" : "不一致")）")
+                            }
+                            if !status.missingPaths.isEmpty {
+                                Text("缺失路径：\(status.missingPaths.joined(separator: "、"))")
+                            }
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2)
+                }
+            } else {
+                Text("尚未清点：点击下方「重新探测」读取 IPA 内 Runtime/ 目录。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Text("未接通 JLI 启动与图形/输入桥，不能进游戏；未真机验证。")
+                .font(.footnote)
+                .foregroundStyle(.orange)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
@@ -184,7 +240,7 @@ struct RuntimeSelfCheckView: View {
             Text("输入转发：\(inputForwardingContract.injectionStatus) · native 符号：\(inputForwardingContract.requiredNativeInputSymbols.joined(separator: ", "))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏。")
+            Text("JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -294,7 +350,7 @@ struct RuntimeSelfCheckView: View {
 
     private var jreAssetCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("JRE 运行时资产（M3 前置清单）", systemImage: "archivebox")
+            Label("JRE 运行时资产（历史 M3 前置清单，仅供参考）", systemImage: "archivebox")
                 .font(.headline)
             ForEach(JreAssetCatalog.all) { asset in
                 let plan = JreAssetCatalog.deploymentPlan(for: asset)
@@ -314,7 +370,7 @@ struct RuntimeSelfCheckView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             }
-            Text("资产未随包；需真机侧载环境下载校验后由 JvmLauncher 经 dlopen 加载；显示桥 / 方块渲染 / 输入注入属 M4–M5 代码链路，未真机验证。")
+            Text("历史 M3 前置清单保留为参考：R1 起 4 套 JRE（8/17/21/25）已随 IPA 内置、实际清点见上方「内置运行时资产」卡片；JLI 启动与图形/输入桥尚未接通，本版仍不能进游戏、未真机验证。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
             Text("Half-JIT 资产的官方 SHA-256 未探明，清单留空，禁止臆造或静默通过校验。本页仅展示清单与路径规划，不提供「一键下载并运行」入口。")
@@ -336,7 +392,7 @@ struct RuntimeSelfCheckView: View {
                     runJniChainProbe()
                 }
                 .buttonStyle(.bordered)
-                Button("执行 JNI 字节码自检（须已部署 JRE）") {
+                Button("执行 JNI 字节码自检（JRE 已内置，须真机验证）") {
                     runJniBytecodeSelfCheck()
                 }
                 .buttonStyle(.borderedProminent)
@@ -383,7 +439,7 @@ struct RuntimeSelfCheckView: View {
                 }
             }
 
-            Text("诚实边界：代码链路已实现，须真机侧载 + 部署 JRE 后验证；本版仍不能进游戏，不提供「一键运行游戏」按钮。")
+            Text("诚实边界：JRE 已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏，不提供「一键运行游戏」按钮。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -399,7 +455,7 @@ struct RuntimeSelfCheckView: View {
             m5SampleSection
             Divider()
             m5SandboxScanSection
-            Text("代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏。")
+            Text("JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -483,7 +539,7 @@ struct RuntimeSelfCheckView: View {
                         }
                     }
                 }
-                Text("只读扫描：不下载、不校验 SHA-1、不启动游戏；真实启动仍需真机侧载 + JRE/图形库（V9/V11）。扫描成功也不代表真机已验证（M5 链路仍标记为代码链路已实现、待真机验证）。")
+                Text("只读扫描：不下载、不校验 SHA-1、不启动游戏；真实启动仍需接通 JLI 启动与图形/输入桥（V9/V11，JRE/渲染库已随包内置）。扫描成功也不代表真机已验证（M5 链路仍标记为代码链路已实现、待真机验证）。")
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else {
@@ -634,7 +690,8 @@ struct RuntimeSelfCheckView: View {
     }
 
     /// 统一重新探测：能力快照、JIT 明细、输入管线统计、JNI 静态链路、M4/M5 代码链路。
-    private func reloadAll() {
+    /// 内置运行时资产清点需递归扫描约 500MB 的 `Runtime/`，改由后台队列执行（见 `scheduleEmbeddedRuntimeInspection()`），避免阻塞主线程。
+    func reloadAll() {
         runJniChainProbe()
         m4Proposal = RuntimeBridge.shared.probeM4Chain()
         inputForwardingContract = InputBridge.shared.forwardingContract()
@@ -642,6 +699,21 @@ struct RuntimeSelfCheckView: View {
         jitReport = JitManager.shared.probeDetailed()
         inputSnapshot = InputBridge.shared.snapshot()
         runM5SampleChain()
+        scheduleEmbeddedRuntimeInspection()
+    }
+
+    /// 后台只读清点内置运行时资产（不 dlopen、不启动任何进程），完成回主线程写 `@State`。
+    /// 请求序号用于丢弃过期回写：只有最后一次触发的清点结果会更新 `embeddedRuntimeReport`。
+    private func scheduleEmbeddedRuntimeInspection() {
+        embeddedRuntimeScanSequence += 1
+        let sequence = embeddedRuntimeScanSequence
+        DispatchQueue.global(qos: .userInitiated).async {
+            let report = EmbeddedRuntimeInventoryInspector.inspect()
+            DispatchQueue.main.async {
+                guard self.embeddedRuntimeScanSequence == sequence else { return }
+                self.embeddedRuntimeReport = report
+            }
+        }
     }
 
     /// JNI 静态链路探测：不 dlopen、不创建 JVM，绝不宣称真机已验证。
@@ -652,7 +724,7 @@ struct RuntimeSelfCheckView: View {
         Logging.structured("JNI 静态链路探测", fields: result.logFields())
     }
 
-    /// 真实 JNI 字节码自检（须真机侧载 + 已部署 JRE；异步执行不阻塞主线程）。
+    /// 真实 JNI 字节码自检（JRE 已随包内置（R1）；须真机验证，异步执行不阻塞主线程）。
     private func runJniBytecodeSelfCheck() {
         let request = RuntimeBridge.shared.defaultJniSelfCheckRequest()
         RuntimeBridge.shared.runJniSelfCheck(request: request) { result in

@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// 运行时状态机；M3 仍停留在 notIntegrated，JVM 集成与真机字节码执行属后续真机验证。
+/// 运行时状态机；v0.3.4 R1 仅完成资产内置，status 仍停留 notIntegrated，JLI 启动与真机字节码执行属后续工作。
 enum RuntimeStatus: String {
     case idle
     case starting
@@ -23,15 +23,15 @@ enum RuntimeUnavailability: String {
     var reason: String {
         switch self {
         case .notIntegrated:
-            return "游戏运行时尚未集成（需真机 spike）"
+            return "游戏运行时尚未集成：JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通，本版仍不能进游戏"
         case .jitUnavailable:
             return "JIT 不可用，需 TrollStore 或外接电脑 JIT"
         case .graphicsUnsupported:
-            return "图形栈不可用，需渲染后端 spike"
+            return "图形栈尚未接通：GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl 已随包内置（R1），但转译桥未接通"
         case .inputBridgePending:
-            return "输入桥接尚未接入"
+            return "输入桥接尚未接通：事件分发管线可用，未注入游戏"
         case .jvmNotIntegrated:
-            return "JNI 链路已实现，须真机侧载 + 部署 JRE 后验证；M4/M5 代码链路已实现但未真机验证，须真机侧载 + 部署 JRE/图形库后验证；本版仍不能进游戏"
+            return "JRE/渲染库已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；本版仍不能进游戏、未真机验证"
         }
     }
 }
@@ -219,7 +219,7 @@ final class RuntimeBridge: RuntimeBridging {
                 return (.failedOnDevice(failure.reason), failure.reason)
             }
         }
-        return (.codeReadyUnverified, "代码链路已实现，须真机侧载 + 部署 JRE 后验证；本版仍不能进游戏")
+        return (.codeReadyUnverified, "JRE 已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；代码链路已实现、未真机验证，本版仍不能进游戏")
     }
 
     /// 聚合三路真实探测与 JNI 证据，生成能力快照。
@@ -247,8 +247,8 @@ final class RuntimeBridge: RuntimeBridging {
             graphicsDetail: graphicsProbe.summary(),
             inputDetail: "\(inputSnapshot.summary())（仅事件分发管线，未注入游戏）",
             jniDetail: jniDetail,
-            displayDetail: "\(m4Proposal.summary())；转译链=\(m4Chain.summary())；M4 几何自检，非游戏画面 / 非 MC 方块",
-            minecraftDetail: "\(m5Layout.layoutLines().first ?? ".minecraft")；代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证；样例数据，非真实 .minecraft",
+            displayDetail: "\(m4Proposal.summary())；转译链=\(m4Chain.summary())；渲染库已随包内置（R1）但转译桥未接通；M4 几何自检，非游戏画面 / 非 MC 方块",
+            minecraftDetail: "\(m5Layout.layoutLines().first ?? ".minecraft")；JRE/渲染库已随包内置（R1），但 JLI 启动与图形/输入桥尚未接通；代码链路已实现、未真机验证；样例数据，非真实 .minecraft",
             probedAt: Date()
         )
     }

@@ -1,25 +1,27 @@
-# FCL-CE（iOS 社区非官方版 · 最小骨架）
+# FCL-CE（iOS 社区非官方版）
 
-> **社区开发非官方版，与 FCL-Team 官方无关。** 本项目为独立洁净室实现的启动器骨架，遵循 GPL-3.0，保留 FCL-Team 署名。
+> **社区开发非官方版，与 FCL-Team 官方无关。** 本项目为独立洁净室实现的启动器，遵循 GPL-3.0，保留 FCL-Team 署名。
 >
 > 官方地址：<https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5>
 
 ## 一、这是什么
 
-FCL-CE 的 iOS 适配工程，当前实现架构方案中 **T01 工程基础设施 + T02 领域模型骨架**，并附带一个能编译出 IPA 的最小可运行壳：
+FCL-CE 的 iOS 适配工程：启动器层已实现全部 8 个功能页与数据层（Batch A–D），运行时层已实现 M2–M5 的纯原创代码链路，**v0.3.4 R1 起运行时二进制随 IPA 内置**，云端可编译出 IPA：
 
 - Swift + SwiftUI，MVVM + 分层（`Features / Core / Runtime / Vendor`）。
 - 最低 iOS 15（TrollStore 主力区间），不使用 SwiftData（避免 iOS 17+ 依赖）。
 - 持久化用 Codable + JSON 原子写入（先写 `.tmp` 再 rename）。
 - 由 XcodeGen 生成工程，云端 GitHub Actions 编译并导出 IPA。
 
-**当前是「仅启动器模式」**：UI 能显示、数据层可用；**不含运行时 JVM / Metal / JIT**（T03 待实现），点击启动只会显示占位提示页。不假装已实现游戏运行。
+**当前状态（v0.3.4 R1）**：启动器层功能完整（启动/版本/下载/管理/账户/联机/工具/设置 8 个 Tab，其中联机已在 v0.3.3.1 做到真实可用）；**运行时只到「资产已内置」**——4 套 JRE（8/17/21/25）、3 套 LWJGL、5 类渲染库共 12 项由 CI 按固定 SHA-256 下载校验后随 IPA 内置到 `Runtime/`，但**JLI 启动、图形转译桥、输入注入桥均未接通**，真实 `.minecraft` 安装也未接通。点击启动只会显示「仅启动器模式」提示页。**本版不能进游戏、未真机验证**，不假装已实现游戏运行。
+
+> R1（v0.3.4）只做了一件事：把运行时资产按固定校验值打进 IPA（解压后约 +500MB 量级，产物名不变）。清单、落点、校验值与 CI 校验项见 **`docs/RUNTIME_ASSETS.md`**；对应的法务变化见 `docs/THIRD_PARTY_NOTICES.md` 与 `docs/legal-openjdk-review.md` 第六节。
 
 ## 二、原创边界声明
 
 - 启动器层（本工程全部 Swift 代码）为**洁净室原创**：从需求与公开数据格式反推设计，不打开、不拷贝、不翻译 FCL Android 侧源码。
 - 类型 / 方法名均独立设计，不与 Android 源码逐字对应。
-- 运行时层作为未来隔离的开源基础设施依赖放在 `Runtime/Vendor/**`，附完整许可证声明；本壳尚未引入任何第三方运行时。
+- 运行时层作为未来隔离的开源基础设施依赖放在 `Runtime/Vendor/**`（仅规范骨架，仓库内不含二进制）；**v0.3.4 R1 起，第三方运行时二进制由 CI 按固定 SHA-256 下载并注入 IPA 的 `Runtime/` 目录（仓库不存二进制）**，清单见 `docs/RUNTIME_ASSETS.md`。
 - 详见 `FCL-iOS-CONTRIBUTING.md` 与 `docs/THIRD_PARTY_NOTICES.md`。
 
 ## 三、目录结构
@@ -27,19 +29,21 @@ FCL-CE 的 iOS 适配工程，当前实现架构方案中 **T01 工程基础设�
 ```
 FCL-iOS/
 ├── project.yml                     # XcodeGen 配置（含 scheme FCL-CE）
-├── FCL-CE.entitlements             # get-task-allow（需侧载环境）
+├── FCL-CE.entitlements             # get-task-allow + JVM 内存/地址空间 entitlement（需侧载环境）
 ├── App/                            # @main 入口、根视图、Info.plist
 ├── Core/
 │   ├── Models/                     # Codable 领域模型（9 个）
 │   ├── Stores/                     # JSON 原子写入 CRUD（6 个）
-│   ├── Services/                   # 版本/下载/解析/启动/诊断（骨架）
-│   └── Utils/                      # Paths / AtomicFile / Logging / Hashing
-├── Features/                       # 六个功能页 SwiftUI 视图 + 运行时占位页
-├── Runtime/                        # 运行时桥接占位（T03 实现）
-│   └── Vendor/                     # 第三方依赖隔离目录（当前为空）
-├── Resources/Assets.xcassets/      # 资源占位
-├── docs/                           # BUILD_IPA.md / THIRD_PARTY_NOTICES.md
-└── .github/workflows/build-ios.yml # 云端编译导出 IPA
+│   ├── Services/                   # 版本/下载/解析/启动/诊断/联机隧道
+│   └── Utils/                      # Paths / AtomicFile / Logging / Hashing / 自检断言
+├── Features/                       # 八个功能页 SwiftUI 视图 + 运行时自检页
+├── Runtime/                        # 运行时封装层 + EmbeddedRuntimeInventory（12 项内置资产清单）
+│   └── Vendor/                     # 第三方依赖隔离目录（仅规范骨架，无二进制）
+├── Resources/Assets.xcassets/      # 图标资源
+├── Tools/protocol-test/            # CI 协议回环自测（不进入 App target）
+├── docs/                           # BUILD_IPA.md / DISTRIBUTION.md / RUNTIME_ASSETS.md /
+│                                   # THIRD_PARTY_NOTICES.md / legal-openjdk-review.md / 清单等
+└── .github/workflows/build-ios.yml # 云端编译导出 IPA（含资产固定 SHA-256 下载与打包后校验）
 ```
 
 ## 四、编译方式
@@ -59,6 +63,8 @@ Xcode 中选择 scheme `FCL-CE`，Target 选任意 iOS 15+ 模拟器或真机即
 
 把本目录内容推到自己的 GitHub 仓库，在 Actions 页手动触发 `build-ios`，或推送 `ios-*` 标签触发，run 完成后下载 `FCL-CE-IPA` artifact。完整步骤见 `docs/BUILD_IPA.md`。
 
+> 注意：v0.3.4 R1 起，构建流程会按固定 SHA-256 从上游下载运行时资产（约 500MB 级解压体积），因此单次构建耗时与产物体积都明显上升；**网络必须能访问 GitHub Releases / raw.githubusercontent.com**，校验值不匹配会直接失败中止。
+
 ## 五、验证状态（如实标注）
 
 - 当前开发沙箱为 Linux，**无 macOS / Xcode / iOS SDK**，因此**未在本地编译、未签名、未真机验证 IPA**。
@@ -74,3 +80,13 @@ Xcode 中选择 scheme `FCL-CE`，Target 选任意 iOS 15+ 模拟器或真机即
   第三方二进制。协议已用本地模拟中继回环端到端验证（CI 每轮运行），公网节点现场连通与真实
   Minecraft 客户端加入仍待真机；游戏本体运行仍需运行时（真机）。详见 `docs/ios-parity-checklist.md` §17.4。
   （历史：v0.3.3 的启动器层降级状态见 §17.3。）
+- v0.3.4 R1 边界：**JRE 与渲染器已随 IPA 内置**（4 套 JRE 8/17/21/25 + 3 套 LWJGL 3.3.3/3.3.6/3.4.1 +
+  5 类渲染库 GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl = 12 项，CI 按固定 SHA-256 下载校验后注入
+  `Runtime/`，解压后约 +500MB 量级，产物名不变）。但 **JLI 启动链、图形转译桥、输入注入桥均未接通**，
+  真实 `.minecraft` 安装也未接通：`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、
+  `isGameRuntimeReady()` 仍恒 `false`，**本版仍不能进游戏、未真机验证**（`FCL-CE.entitlements` 新增的两项
+  内核 entitlement 是否被侧载环境接受也未经真机确认）。法务上：用户 2026-12-26 明确选择「JRE 与渲染器
+  全部内置」，**覆盖了既有 Gate 1.5「JRE 不进 IPA」**；OpenJDK GPL-2.0-only 与 GPL-3.0 的兼容风险、
+  GPLv2 §3 源码/要约义务**均未消除**，仅侧载、不进 App Store。
+  详见 `docs/RUNTIME_ASSETS.md`、`docs/THIRD_PARTY_NOTICES.md`、`docs/legal-openjdk-review.md` 第六节、
+  `docs/ios-parity-checklist.md` §17.5。

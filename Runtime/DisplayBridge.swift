@@ -12,9 +12,9 @@ enum IntegrationStatus: String, Equatable {
     var displayText: String {
         switch self {
         case .notIntegrated:
-            return "未集成（未打包任何二进制）"
+            return "未集成（R1 原生库已随包内置，桥接未接通）"
         case .codeReadyUnverified:
-            return "代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证"
+            return "代码链路已实现，须真机验证（R1 原生库已内置，桥接未接通）"
         case .verifiedOnDevice:
             return "真机已验证"
         }
@@ -45,9 +45,9 @@ struct DisplayBindingContract: Equatable {
     var requiredNativeSymbolNames: [String]
     var integrationStatus: IntegrationStatus = .notIntegrated
 
-    /// 诚实说明：明确仅契约声明、未绑定 LWJGL、未打包任何二进制。
+    /// 诚实说明：明确仅契约声明、未绑定 LWJGL、未接通图形桥（原生库已随 R1 内置但未 dlopen）。
     func honestNote() -> String {
-        return "仅契约声明：未绑定 LWJGL / 未 dlopen 任何第三方图形库 / 未打包任何二进制；须真机侧载 + 部署 JRE/图形库后验证"
+        return "仅契约声明：未绑定 LWJGL / 未 dlopen 任何第三方图形库 / 图形桥与输入桥均未接通（R1 仅完成原生库随包内置）；须接通桥接并真机验证，本版仍不能进游戏"
     }
 
     /// 人类可读摘要。

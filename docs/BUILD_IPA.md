@@ -31,7 +31,11 @@ git tag ios-0.2.6
 git push origin ios-0.2.6
 ```
 
-流水线步骤：`checkout` → `brew install xcodegen` → `xcodegen generate --spec project.yml` → `xcodebuild archive`（彻底禁签名）→ `brew install ldid` + 手动打包 `Payload/` + `ldid` 注入 entitlement + `zip` 成 IPA → 上传 IPA。
+流水线步骤：`checkout` → `brew install xcodegen` → `Protocol loopback self-test`（协议回环自测）→ `Fetch embedded runtime assets (pinned SHA-256)`（**v0.3.4 R1 新增**：按固定 SHA-256 下载 12 项运行时资产并解压到 `runtime-build/runtime/`）→ `xcodegen generate --spec project.yml` → `xcodebuild archive`（彻底禁签名）→ `brew install ldid` + 手动打包 `Payload/` + `ldid` 注入 entitlement + 把 `runtime-build/runtime` 拷成 `FCL-CE.app/Runtime` + 对 `Runtime/**` 逐个 `ldid -S` + `zip` 成 IPA → `Verify embedded runtime in IPA payload`（R1 新增：校验 JRE 版本/关键库、LWJGL jar 与 natives、渲染器文件、arm64、无 Lucida）→ 上传 IPA。
+
+> **R1 运行时资产是什么**：4 套 JRE（8/17/21/25）+ 3 套 LWJGL（3.3.3/3.3.6/3.4.1）+ 5 类渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）= 12 项，由 CI 从 `Witch-Launcher/JDK-Java_iOS` release `jre-runtimes-20261108` 与 Amethyst-iOS 固定 commit `f98c413` 拉取，逐项固定 SHA-256 校验（不匹配即中止构建）。仓库不含任何二进制。逐项清单、落点与校验值见 **`docs/RUNTIME_ASSETS.md`**。
+>
+> **R1 的诚实边界**：内置 ≠ 可运行。JLI 启动链、图形转译桥、输入注入桥均未接通，真实 `.minecraft` 安装也未接通；**本版依旧不能进游戏，也未在任何真机验证**。上传的 IPA 解压后约 +500MB 量级（`Runtime/` 体积以 CI「汇总」步骤打印为准），产物名不变：artifact `FCL-CE-IPA`，包内 `FCL-CE.ipa`。
 
 > **构建原理**：不走 `xcodebuild -exportArchive`（该流程会去找真实 Team ID 的 Distribution 证书与描述文件，无 Apple 账号时必然失败）。改为 archive 阶段 `CODE_SIGNING_ALLOWED=NO` 产出未签名 `.app`，手动装入标准 IPA 结构 `Payload/`，再用 `ldid -SFCL-CE.entitlements`（`-S` 与路径间不能有空格）为二进制注入 `get-task-allow` 并做 ad-hoc 签名。全程无需 Apple 账号、证书或描述文件。
 
@@ -39,7 +43,7 @@ git push origin ios-0.2.6
 
 构建完成后，进入该次 run 页面，在页面底部 `Artifacts` 区域下载 `FCL-CE-IPA`（是一个 zip），解压得到 `FCL-CE.ipa`。
 
-> 该 IPA 已由 `ldid` 注入 JIT entitlement 并完成 ad-hoc 签名，可直接用 TrollStore 安装。
+> 该 IPA 已由 `ldid` 注入 JIT entitlement 并完成 ad-hoc 签名，可直接用 TrollStore 安装。v0.3.4 R1 起包内另含 `Runtime/`（JRE + LWJGL + 渲染库 + 许可文本 + `runtime-manifest.json`，解压约 500MB 量级），首次安装与覆盖安装的耗时/占用都会明显上升。
 
 ## 四、用 TrollStore 安装
 
@@ -60,13 +64,16 @@ git push origin ios-0.2.6
 ## 五、已知限制（诚实声明）
 
 - 本交付为**功能完整的启动器 + 运行时框架**：UI、数据层、版本/下载、管理域、账户/联机/设置/工具均已实现（Batch A–D）。
-- **游戏运行时未集成**：Batch E 已补齐 `Runtime/**` 的协议 / 框架 / 占位（RuntimeBridging、RuntimeCapability、JitManager、MetalSurface、InputBridge、KeycodeMap、RendererPolicy、GameSurfaceHostingView），但**没有真实 JVM、没有 Metal 帧渲染、没有 JIT 注入、没有输入注入**。点击启动只会显示「仅启动器模式」提示，不会运行 Minecraft。
-- `Runtime/Vendor/**` 为五类开源运行时组件的规范骨架，**不含任何二进制**；选型与集成属后续真机 spike。
+- **运行时资产已随包内置（v0.3.4 R1），但运行时未接通**：`Runtime/` 内有 4 套 JRE（8/17/21/25）、3 套 LWJGL（3.3.3/3.3.6/3.4.1）、5 类渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）与许可文本、`runtime-manifest.json`；但 **JLI 启动链、图形转译桥（`GraphicsTranslationChain.integrated` 仍 `.notIntegrated`）、输入注入桥（`injectionEnabled=false`）都没有接通**，M4/M5 仍只是纯原创代码链路（`RuntimeBridging` / `RuntimeCapability` / `JitManager` / `MetalSurface` / `InputBridge` / `KeycodeMap` / `RendererPolicy` / `GameSurfaceHostingView` / `MinecraftDirectoryLayout` 等）。点击启动只会显示「仅启动器模式」提示，不会运行 Minecraft。
+- `Runtime/Vendor/**` 仍只是五类开源运行时组件的规范骨架（`README.md` / `VERSION` / `NOTICE`），**仓库内不含任何二进制或源码**；二进制由 CI 注入 IPA 的 `Runtime/`，不入库。
 - 令牌交换 / 刷新（微软、外置）与 classpath 展开 / 主类确定标注为 `TODO(runtime spike)`，需真机联调。
-- 当前沙箱为 Linux，无 macOS/Xcode，**IPA 未在本地编译验证**；所有 iOS 行为以云端构建与真机结果为准。
-- 侧载、JIT 引导与更新提示的完整说明见 `docs/DISTRIBUTION.md`。
+- 当前沙箱为 Linux，无 macOS/Xcode，**IPA 未在本地编译验证**；所有 iOS 行为以云端构建与真机结果为准。R1 新增的两项内核 entitlement（`extended-virtual-addressing` / `increased-memory-limit`）是否被侧载环境接受同样未经真机确认。
+- 侧载、JIT 引导与更新提示的完整说明见 `docs/DISTRIBUTION.md`；内置资产清单与 CI 校验项见 `docs/RUNTIME_ASSETS.md`。
+- **法务**：R1 起 IPA 内含第三方二进制，用户 2026-12-26 明确选择「JRE 与渲染器全部内置」并覆盖既有 Gate 1.5「JRE 不进 IPA」；OpenJDK GPL-2.0-only 与 GPL-3.0 兼容风险、GPLv2 §3 源码/要约义务**均未消除**，**仅侧载、不进 App Store**，对外分发前须律师书面复核（见 `docs/legal-openjdk-review.md` 第六节）。
 
 ## 六、合规与署名
 
 GPL-3.0；社区非官方版，与 FCL-Team 官方无关。原项目署名 FCL-Team。
 官方地址：https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5
+
+> v0.3.4 R1 起 IPA 内已内置 12 项第三方运行时资产（JRE / LWJGL / 渲染库），许可文本随包落盘于 `Runtime/licenses/`；法务状态与待办（GPL-2.0-only 与 GPL-3.0 兼容风险、GPLv2 §3 源码/要约义务、Gate 1–3 其余项）见 `docs/THIRD_PARTY_NOTICES.md`、`docs/legal-openjdk-review.md` 第六节。仅侧载分发，不进 App Store。

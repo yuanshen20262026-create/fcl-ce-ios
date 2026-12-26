@@ -53,7 +53,7 @@ enum JniLaunchError: LocalizedError, Equatable {
     var reason: String {
         switch self {
         case .jreNotDeployed(let missing):
-            return "JRE 未部署：缺少关键 dylib（\(missing.joined(separator: "、"))）；须真机侧载后自行下载校验并解压至部署根目录。"
+            return "JRE 路径未就位：缺少关键 dylib（\(missing.joined(separator: "、"))）；R1 起 4 套 JRE 已随 IPA 内置（Runtime/java_runtimes/），须真机确认内置路径与清点结果。"
         case .archiveVerificationFailed(let detail):
             return "JRE 归档校验失败：\(detail)"
         case .dlopenFailed(let path, let detail):
@@ -526,7 +526,7 @@ final class JvmLauncher {
         builder.trace.append(JniLaunchTraceStep(stage: "JVM 参数数量", succeeded: true, detail: "\(arguments.count) 条（仅计数，未传入 JNI_CreateJavaVM）"))
         builder.trace.append(JniLaunchTraceStep(stage: "动态符号解析", succeeded: false, detail: "静态探测不执行 dlopen/dlsym"))
         return builder.fail(.deviceVerificationRequired(
-            "代码链路已实现；须真机侧载 + 部署 JRE 后执行「JNI 字节码自检」验证 GetVersion、JNI_CreateJavaVM 与最小 Java 字节码。本版仍不能进游戏。"
+            "JRE 已随包内置（R1），但 JLI 启动、图形/输入桥尚未接通；须真机侧载后执行「JNI 字节码自检」验证 GetVersion、JNI_CreateJavaVM 与最小 Java 字节码。本版仍不能进游戏、未真机验证。"
         ))
     }
 

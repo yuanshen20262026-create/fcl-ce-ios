@@ -1,7 +1,7 @@
 # FCL-CE iOS 版：OpenJDK / 第三方运行时合规复核报告
 
 > **文档性质**：合规研究 / 法务复核（研究模式，非 PRD，不修改任何源码、版本号或 Git 状态）
-> **项目**：FCL-CE iOS 版（`/workspace/FCL-iOS`）；社区非官方版，与 FCL-Team 官方无关；自身许可证 GPL-3.0；启动器层洁净室原创 Swift；保留 FCL-Team 署名；当前未打包任何第三方二进制
+> **项目**：FCL-CE iOS 版（`/workspace/FCL-iOS`）；社区非官方版，与 FCL-Team 官方无关；自身许可证 GPL-3.0；启动器层洁净室原创 Swift；保留 FCL-Team 署名；**v0.3.4 R1 起按用户决定已随 IPA 内置 JRE/渲染库（见 §6 变更记录）；Gate 1–3 其余待办**
 > **复核对象**：T03 路线拟引入的 arm64 iOS OpenJDK 8 JRE 真实资产及下游 Vendor 组件
 > **复核日期 / 权威来源访问日期**：2026-12-25
 > **重要声明**：**本报告为非正式法律意见（non-legal-advice）**，仅基于公开一手资料与实测资产做工程合规风险评估。**任何商用、分发、上架 App Store 或对外发布 IPA 之前，必须咨询具备开源许可证专业资质的律师并以其书面意见为准。**
@@ -184,7 +184,7 @@ GPLv2 §0 涵盖"copying, distribution and modification"；把二进制放在自
 
 **明确结论：不可以。** 双重独立理由：
 
-1. **产品/技术约束**：既定策略为「不随包塞 44MB JRE」，JRE 由用户在真机侧载环境按需获取；M4/M5 的 IPA 应保持零第三方二进制基线（当前 `THIRD_PARTY_NOTICES.md` 与 `Runtime/Vendor/README.md` 均明确记载"未引入任何第三方运行时依赖，未打包任何二进制"）。
+1. **产品/技术约束**：既定策略为「不随包塞 44MB JRE」，JRE 由用户在真机侧载环境按需获取；M4/M5 的 IPA 应保持零第三方二进制基线（当时 `THIRD_PARTY_NOTICES.md` 与 `Runtime/Vendor/README.md` 均记载"未引入任何第三方运行时依赖，未打包任何二进制"）。**※ v0.3.4 R1 变更（2026-12-26）：已按用户决定改为随 IPA 内置 JRE/渲染库，本条仅作当时法务记录保留，见 §6。**
 2. **法务义务与风险**：打包即触发 (a) GPL-2.0-only/GPL-3.0 单一组合作品冲突（2.2）；(b) GPLv2 §1/§2/§3 全套声明与源码/3 年要约义务，而资产本身 0 声明文件、§3(c) 前提不成立（2.3）；(c) Lucida 专有字体侵权风险（2.3.4）；(d) 上游基线矛盾导致对应源码范围无法确定（2.4）。同时，当前 `THIRD_PARTY_NOTICES.md` 与 `Runtime/Vendor/JRE/*` 均为占位骨架，不满足"先登记、后合入"的硬性规则。
 3. **延伸约束**：若 M4/M5 因渲染/音频需要引入任何 permissive 第三方库（如 GL4ES、SDL、MoltenVK），亦须先完成 `LICENSE` + `VERSION` + `SOURCE_URL` + `NOTICE` 四件套与登记表更新，并经合规检查，**不得"先塞后补"**。
 
@@ -298,3 +298,42 @@ GPLv2 §0 涵盖"copying, distribution and modification"；把二进制放在自
    - 🟡 **内嵌第三方库清单与精确版本**：FreeType（FTL vs GPLv2 选择）、libjpeg、LittleCMS、zlib、libffi、CUPS 等需从二进制/构建日志逐项确认；
    - 🟡 **T03 文档已有误述需更正**：MetalANGLE 实为 BSD-3-Clause（非 BSD-2.0）、"iOS 禁用动态库"对侧载不准确、"CPE 使静态 libjvm 与 GPL-3.0 兼容"过于乐观。
 4. **本轮严格未触碰**：任何源码、版本号、`Runtime/Vendor/**` 骨架文件、Android 仓库与 Git 提交；仅新增本报告文件 `docs/legal-openjdk-review.md`。
+
+---
+
+## 六、v0.3.4 R1 变更记录（2026-12-26）
+
+> 本节为**事后变更记录**，不改动上文第三节 Gate 判定与第五节结论；上文结论仍然有效，仅 Gate 1.5 一项被下述产品决定覆盖。
+
+### 6.1 事实变更：JRE 与渲染器已随 IPA 内置
+
+按**用户的明确决定**（2026-12-26：「JRE 与渲染器全部内置」），v0.3.4 R1 起 IPA 内**已内置**以下 12 项第三方运行时资产（此前为「不打包任何第三方二进制」）：
+
+| 类别 | 数量 | 版本 | 落点 |
+|---|---:|---|---|
+| OpenJDK 派生 JRE | 4 | 8u472 / 17.0.20 / 21.0.8 / 25.0.4（来源 `Witch-Launcher/JDK-Java_iOS` release `jre-runtimes-20261108`，逐项固定 SHA-256） | `Runtime/java_runtimes/java-{8,17,21,25}-openjdk/` |
+| LWJGL | 3 | 3.3.3 / 3.3.6 / 3.4.1（jar + iOS natives） | `Runtime/lwjgl/<ver>/` |
+| 渲染库 | 5 | GL4ES 1.1.4、MetalANGLE (fork)、MoltenVK（Amethyst snapshot `f98c413`）、Mesa OSMesa/Zink、virglrenderer | `Runtime/renderers/` |
+
+配套改动：`.github/workflows/build-ios.yml`（固定 SHA-256 下载校验 + 解压 + Lucida 强制剔除 + 许可文本落盘 + `runtime-manifest.json` 生成 + 打包后校验：`JAVA_VERSION` / `libjvm` / `libjli` / jar 与 natives / 渲染器文件 / arm64 / 无 Lucida / `ldid -S`）、`Runtime/EmbeddedRuntimeInventory.swift`（12 项静态清单与只读清点）、`docs/RUNTIME_ASSETS.md`（本文件同批新增）、`FCL-CE.entitlements`（新增 `com.apple.developer.kernel.extended-virtual-addressing`、`com.apple.developer.kernel.increased-memory-limit`）、`App/Info.plist`（0.3.4 / 36）、自检断言 +4（合计 175）。
+
+### 6.2 Gate 1.5 被覆盖（本节唯一被改判的 Gate 项）
+
+- **Gate 1.5「JRE 不进 IPA（最高优先级红线）」→ 已被用户决定覆盖**。即：内置 JRE 是**产品层面的明确选择**，取代了第三节中以「架构隔离 / 独立程序 / 独立分发」规避 GPL-2.0-only 冲突的技术路径。
+- **覆盖 ≠ 合规放行**：本条记录只是如实记载「谁在什么时候做了什么决定」，**不构成任何法律结论**。上文第 2.2 节「GPL-2.0-only 与 GPL-3.0 严格不兼容、CPE 不能自动消解」的结论**依然成立且现在被直接触发**。
+- 连带后果：由于 IPA 内已含 JRE 二进制，**GPLv2 §1/§2/§3 全套分发义务现在已被实际触发**——包括随附许可全文（已落盘 `Runtime/licenses/`）、标注修改点与日期、提供完整对应源码**或**「≥3 年、面向任何第三方、成本价的书面源码要约」、网络下载须在**同一地点**提供源码等价访问。**目前仅完成许可文本落盘，源码/要约尚未落实。**第三方构建的分发义务仍不能靠指向其 GitHub 仓库免除。
+
+### 6.3 Gate 1–3 其余项仍待办（风险未消除）
+
+| Gate | 状态 | 待办要点 |
+|---|---|---|
+| Gate 1.5（JRE 不进 IPA） | **被用户决定覆盖** | 记录在案；不再作为技术约束执行 |
+| Gate 1 其余项 | **仍待办** | 律师对 GPL-2.0-only/HotSpot 与 GPL-3.0 集成形态出具书面意见；锁定 4 套 JRE 的完整对应源码基线（上游森林 commit / 补丁集 / 构建脚本，「`jre-runtimes-20261108`」的构建来源尚未核实）；逐文件核实渲染库许可（Mesa 多许可、FreeType 是否走 FTL、`libopenal.dylib` 的 LGPL 版本）；清理 Android 残留产物；LGPL 策略落文 |
+| Gate 2（对外分发前） | **仍待办** | GPLv2 §3 源码等价访问或 ≥3 年书面要约；标明修改点与日期；补齐 `THIRD_PARTY_README` / MoltenVK `NOTICE`；更新登记表；保留署名 |
+| Gate 3（持续） | **仍待办** | 上游更新后重跑 Gate 1–2；历史源码与要约保存 ≥3 年；商用/上架前取得律师书面意见 |
+| Lucida 专有字体（第 4 条红线） | **R1 已技术处置，仍须复核** | CI 在打包前 `find -delete` 全部 `Lucida*.ttf`，打包后再校验数量为 0、残留即中止构建；但仍须在一个真实构建产物上确认删除后字体回退行为可接受，并保留删除证据 |
+
+### 6.4 分发范围
+
+- 本产物**仅侧载**（TrollStore / AltStore，ad-hoc 签名 + `get-task-allow`），不进 App Store；App Store 侧另有 Review Guideline 2.5.2 与 DPLA §3.3.1(B) 的独立障碍，与本次决定无关。
+- **结论**：v0.3.4 R1 把「不打包」变成了「打包」，把「潜在义务」变成了「已触发义务」。**风险未消除，反而更实在**；对外发布/商用前必须完成 Gate 2 并取得专业开源律师的书面意见。同时功能侧也未接通：R1 只完成打包，JLI 启动、图形桥、输入桥均未接通，本版不能进游戏、未真机验证（详见 `docs/RUNTIME_ASSETS.md` §6）。

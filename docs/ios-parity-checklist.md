@@ -1,26 +1,28 @@
-# FCL-CE iOS 移植清单（v0.3.3.1）
+# FCL-CE iOS 移植清单（v0.3.4）
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.3.3.1（对应 IPA 0.3.3.1 / 构建 35）；上一版 v0.3.3（IPA 0.3.3 / 构建 34） |
+| 文档版本 | v0.3.4（对应 IPA 0.3.4 / 构建 36）；上一版 v0.3.3.1（IPA 0.3.3.1 / 构建 35） |
 | 日期 | 2026-12-26 |
 | 适用代码 | `/workspace/FCL-iOS`（Swift 5.9，最低 iOS 15.0，GPL-3.0，洁净室原创启动器层） |
 | 对齐基线 | `docs/ios-feature-parity-prd.md` 的 13 个功能域、151 项编号（L/V/D/M/W/B/R/SH/P/A/S/N/T） |
 | 状态依据 | **逐项按当前代码事实判定**（读文件 / grep 确认路径），不照抄 PRD 的「可实现性」列 |
-| 本轮范围 | v0.3.3.1 多人联机真实可用：红石主机侧协议纯 Swift 实现 `HongshiWireProtocol` / `HongshiTunnelEngine`（N-05）；红石隧道页接入真实状态/日志/地址；陶瓦「iOS 特供兼容模式」邀请码 `TerracottaRoomCode`（N-09，红石中继承载，仅 FCL-CE iOS 互通）；协议失败人话诊断；CI 协议回环自测（`Tools/protocol-test/`）；自检断言 +28（按成功路径计，合计 171） |
-| 本轮修订 | 2026-12-26 QA 第 1 轮复核最小修正：修正联机首页/陶瓦须知 P2P 误导文案为红石中继诚实表述；自检断言口径改为成功路径实执行 171（`UIScale` 11 + `PortingSelfCheck` 160，旧 v0.3.3 实为 143）；房间码校验公式对齐实现 `CRC32("FCLI1-" + payload)`；自检页分区标签更新为 v0.3.3.1；客人成功态改为「已连到房间地址」（仅 TCP 可达语义）；房主空节点展示与禁用一致 |
-| 合规声明 | 社区非官方版，与 FCL-Team 官方无关；保留 FCL-Team 署名。官方地址：<https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5> |
+| 本轮范围 | **v0.3.4 R1「内置运行时资产」**：4 套 JRE（8/17/21/25）+ 3 套 LWJGL（3.3.3/3.3.6/3.4.1）+ 5 类渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）共 12 项，由 CI 按固定 SHA-256 下载校验后注入 IPA 的 `Runtime/`；新增 `Runtime/EmbeddedRuntimeInventory.swift`（清单 + 只读清点）；自检页新增「内置运行时资产」卡片；`FCL-CE.entitlements` 新增 `extended-virtual-addressing` / `increased-memory-limit`；CI 新增下载校验与打包后校验（`JAVA_VERSION` / `libjvm` / `libjli` / jar 与 natives / 渲染器文件 / arm64 / 无 Lucida）；新增 `docs/RUNTIME_ASSETS.md`；断言 +4（合计 175）。**R1 只完成打包：JLI 启动、图形转译桥、输入注入桥均未接通，本版不能进游戏、未真机验证。** |
+| 本轮修订 | 2026-12-26 文档收口：新增 `docs/RUNTIME_ASSETS.md`；`docs/THIRD_PARTY_NOTICES.md` 由「未打包任何第三方二进制」改为「R1 起已内置 12 项」并登记版本/来源/许可/落点；`docs/legal-openjdk-review.md` 追加「v0.3.4 R1 变更记录」（用户明确决定覆盖 Gate 1.5，风险未消除）；`README.md` / `docs/BUILD_IPA.md` / `docs/DISTRIBUTION.md` / `Resources/Disclaimers/NON_OFFICIAL.md` / `Runtime/README.md` / `Runtime/Vendor/README.md` / `Runtime/Vendor/JRE/README.md` 同步当前状态；本清单新增 §17.5，断言口径改为 175；**功能统计口径不变（151 项：✅76 / 🟡57 / ⚠️13 / ❌5），R1 不改变任何 PRD 编号的可玩性状态** |
+| 合规声明 | 社区非官方版，与 FCL-Team 官方无关；保留 FCL-Team 署名。官方地址：<https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5>。**v0.3.4 R1 起 IPA 内已含第三方二进制；OpenJDK GPL-2.0-only 与 GPL-3.0 兼容风险未消除、GPLv2 §3 义务未落实，仅侧载，详见 `docs/legal-openjdk-review.md` 第六节。** |
 
 ## 0. 状态图例
 
 | 图例 | 含义 |
 |---|---|
-| ✅ | 已移植，且本轮（v0.3.3.1）或既有云端 macOS 编译验证通过；启动器层功能行为完整（不含运行时执行） |
+| ✅ | 已移植，且本轮（v0.3.4 R1）或既有云端 macOS 编译验证通过；启动器层功能行为完整（不含运行时执行） |
 | 🟡 | 部分实现：仅有模型 / Store / 示例数据 / 占位 UI / 未接入口；或明细中明确写了「未实现」的缺口 |
 | ⚠️ | 依赖游戏运行时（JVM / Metal / JIT / 输入注入 / 网络栈等），需真机；启动器层只到框架、模型或策略 |
 | ❌ | iOS 不适用（Android 专属机制、体系差异或无对应 API），明确不做 |
 
-> 「改动」列（表头沿用 v0.3.3 列名）：`是` = 该行在 v0.3.3 或 v0.3.3.1 有代码改动；`否` = 仍沿用既有实现。
+> 「改动」列（表头沿用 v0.3.3 列名）：`是` = 该行在 v0.3.3 ~ v0.3.4 R1 有代码改动；`否` = 仍沿用既有实现。
+> R1 只新增内置资产与清点/校验，不改任何功能行行为（仅 S-16 版本号递增），因此逐行状态与 §14 统计**均不变**。
+>
 > 「iOS 代码位置」列为真实文件路径；写「（无对应实现）」表示该功能点在当前仓库中没有任何对应代码（诚实标记缺口）。
 
 ---
@@ -265,9 +267,27 @@
 | **合计** | **151** | **76** | **57** | **13** | **5** |
 
 > 说明：上表数字由 151 行表格逐行统计得出（✅ 76 + 🟡 57 + ⚠️ 13 + ❌ 5 = 151），脚本复核一致。
-> 本轮 v0.3.3.1 状态变化（2 项）：N-05 由 ⚠️ 改为 ✅（纯 Swift 红石主机侧协议真实隧道 + 本地模拟中继回环端到端验证）；N-09 由 🟡 改为 ✅（陶瓦 iOS 特供兼容模式：红石中继承载的开房/加入 + `FCLI1` 邀请码 + TCP 探测，**醒目标注：仅 FCL-CE iOS 互通，非官方 Terracotta/EasyTier 协议，官方陶瓦网络不互通**）；其余项沿用既有判定（N-02/N-07 保持 ⚠️）。
+> **本轮 v0.3.4 R1 状态变化：0 项。** R1 只把运行时二进制打进 IPA（含清点与 CI 校验），不接通 JLI / 图形桥 / 输入桥，因此 L-01、SH-04/09/10/11、N-02、N-07、T-07/08/10 等 ⚠️ 项与 M-01、W-01 等 🟡 项**全部保持原状态**，统计仍为 ✅76 / 🟡57 / ⚠️13 / ❌5。R1 的内容见 §17.5。
+> 上一轮 v0.3.3.1 状态变化（2 项，历史）：N-05 由 ⚠️ 改为 ✅（纯 Swift 红石主机侧协议真实隧道 + 本地模拟中继回环端到端验证）；N-09 由 🟡 改为 ✅（陶瓦 iOS 特供兼容模式）。
 
-### 本轮 v0.3.3.1 的移植点对应条目
+### 本轮 v0.3.4 R1 的移植点对应条目
+
+| 本轮项 | 对应 PRD 编号 | 改动文件 | 状态与边界 |
+|---|---|---|---|
+| 版本号 0.3.4 / 36 | S-16 | `App/Info.plist` | ✅ 版本号与构建号递增（`0.3.3.1 / 35` → `0.3.4 / 36`） |
+| 内置运行时资产（12 项） | 跨域（运行时基础设施；为 L-01 与 SH-04/SH-09/SH-10/SH-11 的前置条件，但不改变这些项的状态） | `.github/workflows/build-ios.yml` | ✅ CI 按固定 URL + 固定 SHA-256 下载并校验 19 次拉取（4 JRE + 3 LWJGL jar + 3 LWJGL natives + 9 渲染器文件），解压到 `runtime-build/runtime/`，打包时整体拷入 `FCL-CE.app/Runtime/`；逐项校验值与落点见 `docs/RUNTIME_ASSETS.md`。**边界：只打包，不加载**——不 `dlopen` 任何 `libjvm`/`libjli`/GL4ES/MetalANGLE/MoltenVK/OSMesa/virgl/LWJGL 符号 |
+| 资产静态清单与只读清点 | 跨域 | `Runtime/EmbeddedRuntimeInventory.swift`（新增）、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ `EmbeddedRuntimeCatalog` 恰好 12 项（4 JRE + 3 LWJGL + 5 渲染器），含 id / 版本 / 许可证 / 类别 / 落点 / 必备路径 / 来源 URL；`EmbeddedRuntimeInventoryInspector.inspect()` 递归统计文件数与字节数、校验必备路径、解析 JRE `release` 的 `JAVA_VERSION` 并判定一致性；**只读，不 dlopen、不启动任何进程**；自检页新增「内置运行时资产」卡片（仅在 `reloadAll` 刷新），诚实文案固定包含「未接通 JLI 启动与图形/输入桥，不能进游戏；未真机验证」 |
+| 渲染/输入/启动诚实文案同步 | 跨域 | `Runtime/RuntimeBridge.swift`、`Runtime/RuntimeCapability.swift`、`Runtime/RendererPolicy.swift`、`Runtime/DisplayBridge.swift`、`Runtime/JvmLauncher.swift`、`Runtime/JreAssetCatalog.swift`、`Core/Services/RendererCompatRules.swift`、`Core/Services/LaunchService.swift`、`Resources/Rules/renderer_compat.json` | ✅ 全部由「未打包任何二进制」改为「原生库已随包内置（R1），桥接未接通」；`GraphicsTranslationChain.anyBinaryBundled` 如实改为 `true`，但 `integrated` **仍为 `.notIntegrated`**、`DisplayBindingContract.integrationStatus` 仍 `.notIntegrated`、`InputBridge` 仍 `injectionEnabled=false`；`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`isGameRuntimeReady()` 仍恒 `false`（**能力位 ≠ 可运行，禁止静默成功**） |
+| 侧载 entitlement 扩展 | 跨域（JIT/JVM 前置） | `FCL-CE.entitlements` | ✅ 新增 `com.apple.developer.kernel.extended-virtual-addressing`、`com.apple.developer.kernel.increased-memory-limit`（JVM 需更大虚拟地址空间与内存上限）；不加 `no-sandbox` 等越权权限；**仅在侧载 / TrollStore + ad-hoc 签名下可能被内核接受，未真机验证** |
+| CI 打包后校验 | 跨域（CI） | `.github/workflows/build-ios.yml` | ✅ `Verify embedded runtime in IPA payload`：4 套 JRE 的 `release` `JAVA_VERSION` 一致性（`1.8.0_472` / `17.0.20` / `21.0.8` / `25.0.4`）+ `libjvm.dylib` + `libjli.dylib`（jre8 用 `lib/jli`，17/21/25 用 `lib`）+ 目录数恰好 4；3 套 LWJGL 的 jar + 4 个 natives；9 个渲染器文件；所有 Runtime Mach-O 仅 `arm64`/`arm64e` 且至少 1 个；`Lucida*.ttf` 必须为 0；`Runtime/**` 逐个 `ldid -S`；打印 `Runtime` 文件数/解压大小与 `Payload` 大小 |
+| Lucida 专有字体剔除 | 法务（Bigelow & Holmes EULA 红线） | `.github/workflows/build-ios.yml` | ✅ 打包前 `find -type f -iname 'Lucida*.ttf' -delete`（同时清理 `.DS_Store` / `._*`），仍有残留即 `exit 1`；打包后复查数量为 0。**边界：删字体后的 AWT/Swing 字体回退行为未真机验证（当前无 JVM 启动，本版不可观测）** |
+| 许可文本与 manifest 随包落盘 | 法务（GPLv2 §3 文本义务的部分履行） | `docs/runtime-assets/`（8 个文本）、`docs/RUNTIME_ASSETS.md`（新增）、`docs/THIRD_PARTY_NOTICES.md`、`.github/workflows/build-ios.yml` | ✅ `Runtime/licenses/` 内含 8 个许可文本 + `THIRD_PARTY_NOTICES.md` + `RUNTIME_ASSETS.md`；`Runtime/runtime-manifest.json`（`schemaVersion=1`、`release="v0.3.4-R1"`、12 条资产 + `renderersTotal`）。**边界：源码等价访问 / ≥3 年书面要约仍未落实（Gate 2 待办）；文件落盘 ≠ 合规通过** |
+| 纯函数自检断言 | 跨域 | `Core/Utils/PortingSelfCheck.swift`、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ 第 13 节新增 4 条（清单 12 项与分类、id 唯一与字段非空、`libjli` 路径与 `JAVA_VERSION` 预期、`parseRelease` 解析），断言合计 **175 条**（成功路径实执行口径：`UIScale` 11 + `PortingSelfCheck` 164；`PortingSelfCheck` 共 172 个 `check(` 调用点，其中 8 个失败兜底分支正常不执行） |
+| 法务与文档（本梯队尾部补充） | 跨域 | `docs/RUNTIME_ASSETS.md`（新）、`docs/THIRD_PARTY_NOTICES.md`、`docs/legal-openjdk-review.md`（第六节追加）、`README.md`、`docs/BUILD_IPA.md`、`docs/DISTRIBUTION.md`、`Resources/Disclaimers/NON_OFFICIAL.md`、`Runtime/README.md`、`Runtime/Vendor/README.md`、`Runtime/Vendor/JRE/README.md` | ✅ 由「未打包第三方二进制 / JRE 不进 IPA」改为「R1 起 12 项资产随 IPA 内置」；用户 2026-12-26 明确选择「JRE 与渲染器全部内置」**覆盖 Gate 1.5**；GPL-2.0-only 与 GPL-3.0 兼容风险、GPLv2 §3 义务、Gate 1–3 其余项**全部仍待办，风险未消除**；仅侧载、不进 App Store |
+
+> 结论：v0.3.4 R1 是**打包层增量**，不是可玩性增量。JLI 启动链、图形转译桥、输入注入桥、真实 `.minecraft` 安装**全部未接通**；`RuntimeBridge.start()` 恒失败、`status()` 恒 `.notIntegrated`、`isGameRuntimeReady()` 恒 `false`、`displayChainStatus`/`minecraftChainStatus` 恒 `.codeReadyUnverified`。本清单**不宣称可玩、不宣称真机验证过**；IPA 解压后增加约 500MB 量级（产物名不变：artifact `FCL-CE-IPA`，包内 `FCL-CE.ipa`）。
+
+### 上一轮 v0.3.3.1 的移植点对应条目（历史留档）
 
 | 本轮项 | 对应 PRD 编号 | 改动文件 | 状态与边界 |
 |---|---|---|---|
@@ -365,7 +385,7 @@
 
 > 另：模组加载执行（M-01 等）与 `level.dat` NBT 解析（W-01 等）虽在表中记为 🟡（启动器层数据/扫描能力缺口），其「真实生效」同样需真机运行时，但主状态按启动器层缺口计 🟡。
 
-> 结论：**本轮交付的是启动器层（Swift/SwiftUI + 系统框架），云端 macOS 编译可验证；「进游戏」仍依赖真机运行时（JVM + Metal + JIT + 输入注入），本清单不宣称可玩。**
+> 结论：**本轮交付的是启动器层 + 已内置的运行时二进制（R1），云端 macOS 编译与打包后校验可验证；「进游戏」仍依赖接通 JLI 启动 + 图形桥 + 输入注入并真机验证，本清单不宣称可玩。**
 
 ---
 
@@ -477,13 +497,33 @@ SHA-256 `b9d2291b8577c524b030f58e150614b36c2e99960012433c35f60c1789adbe38`；安
 > 结论：v0.3.3.1 只做「多人联机真正可用」增量，不改动其它模块；官方陶瓦 / EasyTier 网络依旧不互通，
 > 本清单不宣称已与官方陶瓦互通，也不宣称 IPA 可直接进游戏。
 >
-> **QA 第 1 轮复核最小修正（2026-12-26）**：① 联机首页开关说明与陶瓦用户须知删除与红石中继架构矛盾的「P2P 直连/不经中继」误导陈述，改为「通过红石中继服务器转发流量（并非 P2P 直连，官方 Terracotta 的 P2P 技术未集成），仅 FCL-CE iOS 用户互通」；② 自检断言统一按成功路径实执行口径计为 **171**（`UIScale` 11 + `PortingSelfCheck` 160；168 个调用点含 8 个失败兜底分支不执行），v0.3.3 历史实为 143（旧记 147 为误计），本轮净增 +28；③ 房间码校验公式对齐实现 `CRC32("FCLI1-" + payload)`；④ 自检页分区标签改为 v0.3.3.1 真实能力描述（红石隧道协议 / 联机房间码 / 地址解析与诊断 / 端口候选 / 陶瓦特供状态机 / 联机日志）；⑤ 客人成功态标题改为「已连到房间地址」，如实限定为房间地址 TCP 可达、进入游戏仍需在 Minecraft「多人游戏 → 直接连接」输入地址；⑥ 陶瓦房主空节点回退改为提示未选择并禁用创建。功能状态统计保持 151 项（✅76 / 🟡57 / ⚠️13 / ❌5）不变。
+> **QA 第 1 轮复核最小修正（2026-12-26）**：① 联机首页开关说明与陶瓦用户须知删除与红石中继架构矛盾的「P2P 直连/不经中继」误导陈述，改为「通过红石中继服务器转发流量（并非 P2P 直连，官方 Terracotta 的 P2P 技术未集成），仅 FCL-CE iOS 用户互通」；② 自检断言统一按成功路径实执行口径计为 **171**（`UIScale` 11 + `PortingSelfCheck` 160；168 个调用点含 8 个失败兜底分支不执行），v0.3.3 历史实为 143（旧记 147 为误计），本轮净增 +28；③ 房间码校验公式对齐实现 `CRC32("FCLI1-" + payload)`；④ 自检页分区标签改为 v0.3.3.1 真实能力描述（红石隧道协议 / 联机房间码 / 地址解析与诊断 / 端口候选 / 陶瓦特供状态机 / 联机日志）；⑤ 客人成功态标题改为「已连到房间地址」，如实限定为房间地址 TCP 可达、进入游戏仍需在 Minecraft「多人游戏 → 直接连接」输入地址；⑥ 陶瓦房主空节点回退改为提示未选择并禁用创建。功能状态统计保持 151 项（✅76 / 🟡57 / ⚠️13 / ❌5）不变。**（口径更新：v0.3.4 R1 起断言合计 **175**，见 §18；本节以上 171 为 v0.3.3.1 当时口径，保留为历史记录。）**
+
+---
+
+## 17.5 v0.3.4 R1（内置运行时资产）对照
+
+| 能力点 | v0.3.4 R1 事实 | 对应 PRD 编号与状态 | 验证方式 / 诚实边界 |
+|---|---|---|---|
+| OpenJDK 派生 JRE 8/17/21/25 | 4 套 JRE 已随 IPA 内置到 `Runtime/java_runtimes/java-{8,17,21,25}-openjdk/`，含 `lib/server/libjvm.dylib` 与 `libjli.dylib`（jre8 在 `lib/jli/`，17/21/25 在 `lib/`）；CI 校验 `release` 的 `JAVA_VERSION` 与目录数恰好 4 | L-01 ⚠️（不变）；V-13 ✅ 不变（Java 推荐仍只按版本要求计算，不读内置 JRE） | 仅打包与清点：`Runtime/EmbeddedRuntimeInventory.swift` 只读统计 + 自检断言 13.1–13.4 + CI 打包后校验。**未接通 JLI 启动**（无 `JLI_Launch` / `JLI_CreateJavaVM` 调用路径），`JvmLauncher` 仍是 JNI 静态自检链，`RuntimeBridge.start()` 恒失败 |
+| LWJGL 3.3.3 / 3.3.6 / 3.4.1 | 3 套 jar + iOS natives（`liblwjgl` / `libglfw` / `liblwjgl_opengl` / `libopenal`）已内置到 `Runtime/lwjgl/<ver>/` | T-10 ⚠️（不变）、S-18 ⚠️（不变） | 仅打包：未加入任何 classpath，未 `dlopen`，`ClasspathBuilder` 仍只用样例 JSON 推导路径，不读内置资产 |
+| 渲染库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer） | 5 类渲染组件 9 个文件已内置到 `Runtime/renderers/`（含 `libEGL.framework` / `libGLESv2.framework`） | SH-04 / SH-09 / SH-10 / SH-11 ⚠️（**全部不变**）、SH-05 ✅（规则注文案同步，行为不变） | 仅打包：`RendererPolicy.chain(for:)` 的 `integrated` 仍 `.notIntegrated`（`anyBinaryBundled` 如实改 `true`）；M4 立方体自检是纯 Metal 代码路径，不是这些库、不是游戏画面；渲染器设置页 6 条兼容规则注文案同步为「已内置、桥未接通」 |
+| 输入桥（触摸/键鼠/手柄/陀螺仪） | 未变更：`InputBridge` 仅事件分发管线与契约映射 | S-20 ⚠️、T-07 / T-08 ⚠️（不变） | `DisplayInputForwardingContract` 仍 `injectionStatus` 未注入、`injectionEnabled=false`；R1 未碰输入链路 |
+| 真实 `.minecraft` 安装与加载 | 未变更：版本安装链路仍占位（V-03/V-04），M5 仍是纯函数 + 样例数据 | V-03 / V-04 / V-05 / V-07 🟡（不变）、W-01 🟡（不变） | 内置 JRE 不改变这一缺口；`LaunchService.previewGameCommand` 仍输出样例命令行预览 |
+| 局域网 / 公网联机 | 未变更（v0.3.3.1 的红石隧道 ✅ 与陶瓦 iOS 特供 ✅ 保持） | N-02 ⚠️、N-07 ⚠️（**仍不可玩**：进游戏仍需运行时） | 联机只解决「两台设备之间转发 TCP」，进游戏本身仍需 JVM + 图形 + 输入，因此 N-02/N-07 不因 R1 升级 |
+| 侧载权限（entitlements） | 新增 `extended-virtual-addressing`、`increased-memory-limit`；`ldid -SFCL-CE.entitlements` 注入；`Runtime/**` 逐个 `ldid -S` | 跨域（JIT/JVM 前置） | **未真机验证**：两项内核 entitlement 是否被侧载环境接受、JVM 堆能否申请到，均待真机 |
+| Lucida 专有字体 | CI 打包前强制删除全部 `Lucida*.ttf`，打包后复查为 0（残留即中止构建） | 法务红线（非 PRD 编号） | 已在 CI 强制；删除后字体回退行为待真机（当前无 JVM 启动，不可观测） |
+| 许可文本与 manifest | `Runtime/licenses/`（8 个文本 + `THIRD_PARTY_NOTICES.md` + `docs/RUNTIME_ASSETS.md`）与 `Runtime/runtime-manifest.json`（`release="v0.3.4-R1"`） | 法务（非 PRD 编号） | 落盘 ≠ 合规：GPLv2 §3 源码/要约未落实、GPL-2.0-only 与 GPL-3.0 兼容风险未消除（`docs/legal-openjdk-review.md` 第六节） |
+| 功能统计 | **不变**：151 项 = ✅76 / 🟡57 / ⚠️13 / ❌5 | — | R1 无任何 ⚠️/🟡 项升为 ✅；断言口径 171 → **175**（+4，成功路径实执行） |
+
+> 一句话：**R1 解决的是「包里有没有运行时」，没解决「运行时能不能跑」。** N-02 / SH-* / T-* / L-01 等依赖运行时的项全部保持 ⚠️ 或 🟡，本版不能进游戏、未真机验证。
 
 ---
 
 ## 18. 验证方式说明
 
-- **编译验证**：GitHub Actions `build-ios.yml`（`macos-latest`）先运行 `Protocol loopback self-test`（`swiftc` + `mock_relay.py` 本地模拟中继端到端），再 `xcodegen generate` + `xcodebuild archive`（禁签名）+ `ldid` 注入 + 打包 `FCL-CE.ipa`，产物 artifact 名 `FCL-CE-IPA`。
-- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 **171 条**（按成功路径实执行计：`UIScale` 11 + `PortingSelfCheck` 160；`PortingSelfCheck` 共 168 个 `check(` 调用点，其中 8 个失败兜底分支正常不执行；v0.3.3.1 新增 28 条：红石主机侧协议 14、协议失败诊断 5、房间码 12（替换旧格式检查 12）、陶瓦状态机/失败映射/元数据 10、旧 12.3 降级断言 -1、红石状态语义 +1）。历史（按同一成功路径口径）：v0.3.3 新增 45 条（合计 143；旧文档记「新增 49 / 合计 147」为高估 4 的误计，旧版 `PortingSelfCheck` 136 个调用点含 4 个失败兜底分支，成功路径 132 + `UIScale` 11 = 143）、v0.3.2 新增 44 条（合计 98）、v0.3.1 新增 24 条（合计 51；该版文档所记 40 条为误计，实为 43，脚本已复核）。
+- **编译验证**：GitHub Actions `build-ios.yml`（`macos-latest`）依次运行 `Protocol loopback self-test`（`swiftc` + `mock_relay.py` 本地模拟中继端到端）→ `Fetch embedded runtime assets (pinned SHA-256)`（R1 新增：4 JRE + 3 LWJGL jar + 3 natives + 9 渲染器文件，共 19 次固定 SHA-256 校验下载）→ `xcodegen generate` + `xcodebuild archive`（禁签名）+ `ldid` 注入与 `Runtime/**` 逐个 `ldid -S` + 打包 `FCL-CE.ipa` → `Verify embedded runtime in IPA payload`（R1 新增：`JAVA_VERSION` 一致性、`libjvm`/`libjli`、jar/natives、9 个渲染器文件、arm64、`Lucida*.ttf` 为 0）。产物 artifact 名 `FCL-CE-IPA`（不变），包内 `FCL-CE.ipa`。
+- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 **175 条**（按成功路径实执行计：`UIScale` 11 + `PortingSelfCheck` 164；`PortingSelfCheck` 共 172 个 `check(` 调用点，其中 8 个失败兜底分支正常不执行；v0.3.4 R1 新增 4 条（第 13 节内置运行时资产：清单 12 项与分类、id 唯一/字段非空/JRE 必备路径、`libjli` 路径与 `JAVA_VERSION` 预期、`parseRelease` 解析）；v0.3.3.1 新增 28 条：红石主机侧协议 14、协议失败诊断 5、房间码 12（替换旧格式检查 12）、陶瓦状态机/失败映射/元数据 10、旧 12.3 降级断言 -1、红石状态语义 +1）。历史（按同一成功路径口径）：v0.3.3.1 = 171、v0.3.3 新增 45 条（合计 143；旧文档记「新增 49 / 合计 147」为高估 4 的误计，旧版 `PortingSelfCheck` 136 个调用点含 4 个失败兜底分支，成功路径 132 + `UIScale` 11 = 143）、v0.3.2 新增 44 条（合计 98）、v0.3.1 新增 24 条（合计 51；该版文档所记 40 条为误计，实为 43，脚本已复核）。
+- **打包后资产校验（R1）**：除编译外，CI 还对 `Payload/FCL-CE.app/Runtime` 实测校验 JRE 版本/关键库、LWJGL jar 与 natives、渲染器文件、Mach-O 架构（仅 arm64/arm64e）、Lucida 字体数为 0；**这验证的是「包里有什么」，不等于「运行时能跑」**——JLI 启动、图形桥、输入桥均未接通，`RuntimeBridge.start()` 仍恒失败。
 - **协议端到端**：`Tools/protocol-test/mock_relay.py` 本地模拟中继（控制/数据/游戏三个本地端口）+ `Tools/protocol-test/main.swift` 驱动 `HongshiTunnelEngine` 真实 TCP 握手与转发；**这验证的是协议实现与本地回环行为，不等同于公网节点现场连通或真实 Minecraft 客户端加入**（仍待真机）。
 - **真机未验证**：运行时（JVM/Metal/JIT/输入注入）、真实公网红石中继节点连通与 Minecraft 客户端加入、真实陶瓦 iOS 特供互通（两台真机）、ZIP `deflate` 与 `level.dat` gzip 的 `COMPRESSION_ZLIB` inflate 兼容性、真实网络认证/下载链路、`UIActivityViewController` 在 iPad 的 popover 表现，均需真机验证，本清单不视为已完成。

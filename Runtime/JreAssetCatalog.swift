@@ -112,10 +112,11 @@ struct JreDeploymentPlan {
     let sandboxNotes: String
 }
 
-/// JRE 运行时资产清单（M3 前置：仅元数据、校验与路径规划）。
+/// JRE 运行时资产清单（历史 M3 前置：元数据、校验与路径规划，保留为参考）。
 /// 收录 PojavLauncherTeam/android-openjdk-build-multiarch `jre8-99f3f8b` release
 /// 中与 Amethyst/Prisma 分发同源的两条真实 arm64 iOS 资产。
-/// 本清单不随包附带 44MB 级 JRE，不下载、不解压、不加载任何 dylib。
+/// v0.3.4 R1 起 4 套 JRE（8/17/21/25）已随 IPA 内置到 `Runtime/java_runtimes/`，
+/// 实际清点见 `EmbeddedRuntimeInventory.swift`；本清单仍不下载、不解压、不加载任何 dylib。
 enum JreAssetCatalog {
     static let releaseTag = "jre8-99f3f8b"
     static let sourceRepository = "PojavLauncherTeam/android-openjdk-build-multiarch"
@@ -251,7 +252,7 @@ enum JreAssetCatalog {
             extractedRoot: extractedRoot,
             keyDylibURLs: dylibURLs,
             requiresJIT: asset.interpreter.requiresJIT,
-            sandboxNotes: "资产未随包；需在真机侧载环境下载并校验后，经 dlopen 加载上述 arm64 iOS Mach-O dylib，受 iOS 沙盒 W^X 与 JIT 约束。JVM 拉起 / 显示桥 / 图形转译 / 输入注入属 M3–M5，尚未集成。"
+            sandboxNotes: "v0.3.4 R1 起 JRE 已随 IPA 内置（Runtime/java_runtimes/java-*-openjdk，含 libjvm.dylib / libjli.dylib），本 M3 规划路径仅作历史参考；R1 未接通 JLI 启动与图形/输入桥，本版仍不能进游戏、未真机验证。加载仍受 iOS 沙盒 W^X 与 JIT 约束。"
         )
     }
 }

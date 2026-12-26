@@ -31,6 +31,210 @@ jobs:
             Tools/protocol-test/main.swift
           ./build/protocol-test Tools/protocol-test/mock_relay.py
 
+      # v0.3.4 R1：按固定 SHA-256 下载并校验 12 项内置运行时资产（4 JRE + 3 LWJGL + 5 渲染器）。
+      # 仓库不存二进制；产物落入独立目录 runtime-build/（与 xcodebuild 的 build/ 隔离，避免被 clean 清除），打包时整体拷进 FCL-CE.app/Runtime。
+      # 法务红线：必须删除所有 Lucida*.ttf（Bigelow & Holmes 专有字体禁止再分发），并清理 .DS_Store / ._*。
+      - name: Fetch embedded runtime assets (pinned SHA-256)
+        run: |
+          set -euo pipefail
+          RUNTIME_DIR="runtime-build/runtime"
+          CACHE_DIR="runtime-build/downloads"
+          mkdir -p "$RUNTIME_DIR" "$CACHE_DIR"
+
+          fetch_verified() {
+            local url="$1"
+            local dest="$2"
+            local sha="$3"
+            mkdir -p "$(dirname "$dest")"
+            curl -fL --retry 3 --retry-delay 2 -o "$dest" "$url"
+            local actual
+            actual=$(shasum -a 256 "$dest" | awk '{print $1}')
+            if [ "$actual" != "$sha" ]; then
+              echo "错误：SHA-256 不匹配 $url"
+              echo "  期望：$sha"
+              echo "  实际：$actual"
+              exit 1
+            fi
+            echo "OK  $sha  $dest"
+          }
+
+          RELEASE_BASE="https://github.com/Witch-Launcher/JDK-Java_iOS/releases/download/jre-runtimes-20261108"
+          RENDERER_BASE="https://raw.githubusercontent.com/AngelAuraMC/Amethyst-iOS/f98c4133c72d39e06ceac42b57cc4477c52105fc/Natives/resources/Frameworks"
+
+          # --- 1) JRE（4 套）：解压后顶层直接是 conf/ lib/ release ---
+          fetch_verified "$RELEASE_BASE/jre8-ios-aarch64.tar.xz" \
+            "$CACHE_DIR/jre8-ios-aarch64.tar.xz" \
+            "0fae0b3a231346ed5bd846a480cfbe3fe41fb614216275098a1239d95581e34c"
+          fetch_verified "$RELEASE_BASE/jre17-ios-aarch64.tar.xz" \
+            "$CACHE_DIR/jre17-ios-aarch64.tar.xz" \
+            "83e996e5ba057fee5895309b353f06d60f415834b63a2598f2f981e84432b7f0"
+          fetch_verified "$RELEASE_BASE/jre21-ios-aarch64.tar.xz" \
+            "$CACHE_DIR/jre21-ios-aarch64.tar.xz" \
+            "6fdcde7dd0b86076fb19f2e95f6638413659478246a2a41880e110445bf8df83"
+          fetch_verified "$RELEASE_BASE/jre25-ios-aarch64.tar.xz" \
+            "$CACHE_DIR/jre25-ios-aarch64.tar.xz" \
+            "7abb374cd1c2c32d92daf0ac4bd2b87825663f9f2802543de227e6c4aa6dbdf7"
+
+          extract_jre() {
+            local archive="$1"
+            local target="$2"
+            rm -rf "$target"
+            mkdir -p "$target"
+            # macOS runner 的 tar 支持 xz，直接用 -xf，不依赖 -J。
+            tar -xf "$archive" -C "$target"
+          }
+          extract_jre "$CACHE_DIR/jre8-ios-aarch64.tar.xz"  "$RUNTIME_DIR/java_runtimes/java-8-openjdk"
+          extract_jre "$CACHE_DIR/jre17-ios-aarch64.tar.xz" "$RUNTIME_DIR/java_runtimes/java-17-openjdk"
+          extract_jre "$CACHE_DIR/jre21-ios-aarch64.tar.xz" "$RUNTIME_DIR/java_runtimes/java-21-openjdk"
+          extract_jre "$CACHE_DIR/jre25-ios-aarch64.tar.xz" "$RUNTIME_DIR/java_runtimes/java-25-openjdk"
+
+          # --- 2) LWJGL（3 套）：jar + natives 解压到 lwjgl/<ver>/natives/ ---
+          fetch_verified "$RELEASE_BASE/lwjgl-3.3.3.jar" "$RUNTIME_DIR/lwjgl/3.3.3/lwjgl-3.3.3.jar" \
+            "ab3e13e25892037fcf98364c58b97fd8b6cade66e19d4c9ad3cee69f1180e460"
+          fetch_verified "$RELEASE_BASE/lwjgl-3.3.6.jar" "$RUNTIME_DIR/lwjgl/3.3.6/lwjgl-3.3.6.jar" \
+            "cbd9acee8b8c74425577b962239467725b948144aba27e84b96e689362e111ad"
+          fetch_verified "$RELEASE_BASE/lwjgl-3.4.1.jar" "$RUNTIME_DIR/lwjgl/3.4.1/lwjgl-3.4.1.jar" \
+            "b99ebbeab70e92024c5db1a861bebf44d9d29895bd0d0b24bb82839ce4e7b410"
+          fetch_verified "$RELEASE_BASE/lwjgl33-natives.tar.xz" "$CACHE_DIR/lwjgl33-natives.tar.xz" \
+            "4d7cf72e0bba34b8dc0bf0b1ceaf603347c52841b6e6fa092b663c3ecc80e57d"
+          fetch_verified "$RELEASE_BASE/lwjgl36-natives.tar.xz" "$CACHE_DIR/lwjgl36-natives.tar.xz" \
+            "54e08a4593f3e9ca98903b653fc602c304564235ad811559bbe6e74ffe7a78df"
+          fetch_verified "$RELEASE_BASE/lwjgl41-natives.tar.xz" "$CACHE_DIR/lwjgl41-natives.tar.xz" \
+            "32630a702140696271e588827dd233ca9c9bff8f1adc2b236ea587b1a150e7a0"
+
+          extract_lwjgl_natives() {
+            local archive="$1"
+            local base="$2"
+            local tmp="$base/_natives_tmp"
+            rm -rf "$tmp" "$base/natives"
+            mkdir -p "$tmp" "$base/natives"
+            tar -xf "$archive" -C "$tmp"
+            # 不假设归档内层级：把所有 .dylib 平铺到 natives/。
+            find "$tmp" -type f -name '*.dylib' -exec cp {} "$base/natives/" \;
+            rm -rf "$tmp"
+          }
+          extract_lwjgl_natives "$CACHE_DIR/lwjgl33-natives.tar.xz" "$RUNTIME_DIR/lwjgl/3.3.3"
+          extract_lwjgl_natives "$CACHE_DIR/lwjgl36-natives.tar.xz" "$RUNTIME_DIR/lwjgl/3.3.6"
+          extract_lwjgl_natives "$CACHE_DIR/lwjgl41-natives.tar.xz" "$RUNTIME_DIR/lwjgl/3.4.1"
+
+          # --- 3) 渲染库（5 类）：全部落 Runtime/renderers/ ---
+          mkdir -p "$RUNTIME_DIR/renderers/libEGL.framework" "$RUNTIME_DIR/renderers/libGLESv2.framework"
+          fetch_verified "$RENDERER_BASE/libgl4es_114.dylib" "$RUNTIME_DIR/renderers/libgl4es_114.dylib" \
+            "23f44c1ca548ef536b65961731673b794fd2258b7d2892675326b644c0778792"
+          fetch_verified "$RENDERER_BASE/libMoltenVK.dylib" "$RUNTIME_DIR/renderers/libMoltenVK.dylib" \
+            "3f7c86723de929d276a136f8dbc43158b061b81cdcd2da48e7fa40aabe7c3543"
+          fetch_verified "$RENDERER_BASE/libOSMesa.8.dylib" "$RUNTIME_DIR/renderers/libOSMesa.8.dylib" \
+            "4f0d130c8a175b327f10e0eb64b69ea4e3a8da2d403074b0ff284888b5bcf131"
+          fetch_verified "$RENDERER_BASE/libglapi.0.dylib" "$RUNTIME_DIR/renderers/libglapi.0.dylib" \
+            "091b6216406cbe3f6e5569691b8c117eff9ab40a98ebff6ee8cfab22e4d30f6f"
+          fetch_verified "$RENDERER_BASE/libvirgl_test_server.dylib" "$RUNTIME_DIR/renderers/libvirgl_test_server.dylib" \
+            "4c0a81dbd79c77e633b42e4d2a47956fea00f4b599a7a2d40640ba5c823502c7"
+          fetch_verified "$RENDERER_BASE/libEGL.framework/Info.plist" \
+            "$RUNTIME_DIR/renderers/libEGL.framework/Info.plist" \
+            "53305111ec38a2412f95bed46196e22d948d7d5418519649e408db5b495c4fdf"
+          fetch_verified "$RENDERER_BASE/libEGL.framework/libEGL" \
+            "$RUNTIME_DIR/renderers/libEGL.framework/libEGL" \
+            "1b8f503d302ede6dd10ae992ee3d906b082b4d5511ca613657d1065434098fbe"
+          fetch_verified "$RENDERER_BASE/libGLESv2.framework/Info.plist" \
+            "$RUNTIME_DIR/renderers/libGLESv2.framework/Info.plist" \
+            "43e8ee06b8ce76531974252a71e96ccb94c7eb3b4d28672043088ece4dec2ea2"
+          fetch_verified "$RENDERER_BASE/libGLESv2.framework/libGLESv2" \
+            "$RUNTIME_DIR/renderers/libGLESv2.framework/libGLESv2" \
+            "eaad1bbdaccaf7c66138623833d5692e311856d8fedcc21a973ab709212d5593"
+
+          # --- 4) 清理：Lucida 专有字体（法务红线）+ 系统垃圾文件 ---
+          find "$RUNTIME_DIR" -type f -iname 'Lucida*.ttf' -print -delete
+          find "$RUNTIME_DIR" -name '.DS_Store' -print -delete
+          find "$RUNTIME_DIR" -type f -name '._*' -print -delete
+          if [ -n "$(find "$RUNTIME_DIR" -type f -iname 'Lucida*.ttf' -print -quit)" ]; then
+            echo "错误：仍存在 Lucida 字体，中止构建"
+            exit 1
+          fi
+
+          # --- 5) 许可文本与资产说明随包落盘 ---
+          mkdir -p "$RUNTIME_DIR/licenses"
+          if [ -d docs/runtime-assets ]; then
+            cp docs/runtime-assets/* "$RUNTIME_DIR/licenses/" 2>/dev/null || true
+          fi
+          cp docs/THIRD_PARTY_NOTICES.md "$RUNTIME_DIR/licenses/"
+          cp docs/RUNTIME_ASSETS.md "$RUNTIME_DIR/licenses/"
+
+          # --- 6) 生成 runtime-manifest.json（12 项 id/version/sha256/文件数/字节数） ---
+          python3 - "$RUNTIME_DIR" <<'PY'
+          import json, os, sys
+
+          runtime_dir = sys.argv[1]
+          assets = [
+              ("jre8", "8u472", "java_runtimes/java-8-openjdk", "0fae0b3a231346ed5bd846a480cfbe3fe41fb614216275098a1239d95581e34c"),
+              ("jre17", "17.0.20", "java_runtimes/java-17-openjdk", "83e996e5ba057fee5895309b353f06d60f415834b63a2598f2f981e84432b7f0"),
+              ("jre21", "21.0.8", "java_runtimes/java-21-openjdk", "6fdcde7dd0b86076fb19f2e95f6638413659478246a2a41880e110445bf8df83"),
+              ("jre25", "25.0.4", "java_runtimes/java-25-openjdk", "7abb374cd1c2c32d92daf0ac4bd2b87825663f9f2802543de227e6c4aa6dbdf7"),
+              ("lwjgl333", "3.3.3", "lwjgl/3.3.3", "ab3e13e25892037fcf98364c58b97fd8b6cade66e19d4c9ad3cee69f1180e460"),
+              ("lwjgl336", "3.3.6", "lwjgl/3.3.6", "cbd9acee8b8c74425577b962239467725b948144aba27e84b96e689362e111ad"),
+              ("lwjgl341", "3.4.1", "lwjgl/3.4.1", "b99ebbeab70e92024c5db1a861bebf44d9d29895bd0d0b24bb82839ce4e7b410"),
+              ("gl4es", "1.1.4", "renderers", "23f44c1ca548ef536b65961731673b794fd2258b7d2892675326b644c0778792"),
+              ("metalangle", "MetalANGLE (fork)", "renderers", "1b8f503d302ede6dd10ae992ee3d906b082b4d5511ca613657d1065434098fbe"),
+              ("moltenvk", "Amethyst snapshot (f98c413)", "renderers", "3f7c86723de929d276a136f8dbc43158b061b81cdcd2da48e7fa40aabe7c3543"),
+              ("osmesa_zink", "Amethyst snapshot (f98c413)", "renderers", "4f0d130c8a175b327f10e0eb64b69ea4e3a8da2d403074b0ff284888b5bcf131"),
+              ("virglrenderer", "Amethyst snapshot (f98c413)", "renderers", "4c0a81dbd79c77e633b42e4d2a47956fea00f4b599a7a2d40640ba5c823502c7"),
+          ]
+          # 渲染器共享 renderers/ 目录，逐个组件单独统计文件大小较复杂；
+          # 这里按「整目录只统计一次」的方式，把 renderers 汇总记在 mismatch 之外的 renderers_total 字段。
+          entries = []
+          for asset_id, version, rel_path, sha in assets:
+              target = os.path.join(runtime_dir, rel_path)
+              file_count = 0
+              total_bytes = 0
+              if asset_id in ("lwjgl333", "lwjgl336", "lwjgl341"):
+                  # 只统计该 LWJGL 版本目录（含 jar 与 natives）
+                  for root, _dirs, files in os.walk(target):
+                      for name in files:
+                          p = os.path.join(root, name)
+                          file_count += 1
+                          total_bytes += os.path.getsize(p)
+              elif asset_id.startswith("jre"):
+                  for root, _dirs, files in os.walk(target):
+                      for name in files:
+                          p = os.path.join(root, name)
+                          file_count += 1
+                          total_bytes += os.path.getsize(p)
+              else:
+                  # 渲染器：共享目录，仅登记存在的标记（files/bytes 记为 0，避免重复计数）
+                  if os.path.isdir(target):
+                      file_count = 0
+                      total_bytes = 0
+              entries.append({
+                  "id": asset_id,
+                  "version": version,
+                  "relativePath": rel_path,
+                  "sha256": sha,
+                  "fileCount": file_count,
+                  "totalBytes": total_bytes,
+              })
+          renderers_dir = os.path.join(runtime_dir, "renderers")
+          renderers_files = 0
+          renderers_bytes = 0
+          if os.path.isdir(renderers_dir):
+              for root, _dirs, files in os.walk(renderers_dir):
+                  for name in files:
+                      p = os.path.join(root, name)
+                      renderers_files += 1
+                      renderers_bytes += os.path.getsize(p)
+          manifest = {
+              "schemaVersion": 1,
+              "release": "v0.3.4-R1",
+              "note": "R1 仅完成资产随 IPA 内置；JLI 启动与图形/输入桥尚未接通，不能进游戏、未真机验证。",
+              "assets": entries,
+              "renderersTotal": {"fileCount": renderers_files, "totalBytes": renderers_bytes},
+          }
+          with open(os.path.join(runtime_dir, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, ensure_ascii=False, indent=2)
+          print("runtime-manifest.json 已生成，共 %d 项资产" % len(entries))
+          PY
+
+          echo "内置运行时资产下载与清理完成："
+          du -sh "$RUNTIME_DIR"
+
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
 
@@ -40,8 +244,8 @@ jobs:
       #      无需 Apple 账号、证书或描述文件；
       #   2) 不走 xcodebuild -exportArchive（该流程会去找真实 Team ID 的 Distribution 证书，
       #      无 Apple 账号时必然失败），改为直接把 .app 装进 Payload/ 打成 zip（标准 IPA 结构）；
-      #   3) 用 ldid 为二进制注入 FCL-CE.entitlements 中的 get-task-allow 并做 ad-hoc 签名，
-      #      这是 TrollStore 自动 JIT 的必要条件。
+      #   3) 用 ldid 为二进制注入 FCL-CE.entitlements 中的 get-task-allow 与 JVM 相关内核
+      #      entitlement 并做 ad-hoc 签名，这是 TrollStore 自动 JIT 的必要条件。
       # 命令行签名参数会覆盖 project.yml 中本地调试用的默认签名设置。
       - name: Build and archive (unsigned)
         run: |
@@ -60,25 +264,189 @@ jobs:
 
       - name: Package unsigned IPA with ldid
         run: |
+          set -euo pipefail
           brew install ldid
           mkdir -p build/ipa/Payload
           # .app 通常在 derivedDataPath/Build/Products/Release-iphoneos 下；
           # 不同 Xcode 版本可能只保留在 .xcarchive 内，故用 find 兜底定位。
           APP_SRC="build/Build/Products/Release-iphoneos/FCL-CE.app"
           if [ ! -d "$APP_SRC" ]; then
-            APP_SRC=$(find build -type d -name "FCL-CE.app" | head -n 1)
+            APP_SRC=$(find build -type d -name "FCL-CE.app" -print -quit)
           fi
           if [ -z "$APP_SRC" ] || [ ! -d "$APP_SRC" ]; then
             echo "错误：找不到 FCL-CE.app 构建产物"
             exit 1
           fi
           cp -R "$APP_SRC" build/ipa/Payload/
+          APP="build/ipa/Payload/FCL-CE.app"
+
+          # 注入内置运行时资产（R1：JRE + 渲染库 + LWJGL + 许可文本 + manifest）
+          if [ ! -d runtime-build/runtime ]; then
+            echo "错误：runtime-build/runtime 不存在，运行时资产下载步骤可能失败"
+            exit 1
+          fi
+          rm -rf "$APP/Runtime"
+          cp -R runtime-build/runtime "$APP/Runtime"
+
           # 可执行文件名从 Info.plist 读取（XcodeGen 默认与 productName 一致，即 FCL-CE）。
           # 注意：ldid 的 -S 选项与 entitlements 路径之间不能有空格，否则 entitlement 不会注入。
-          EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" build/ipa/Payload/FCL-CE.app/Info.plist || echo "FCL-CE")
-          BIN="build/ipa/Payload/FCL-CE.app/$EXE"
+          EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist" || echo "FCL-CE")
+          BIN="$APP/$EXE"
           ldid -SFCL-CE.entitlements "$BIN"
-          cd build/ipa && zip -qr FCL-CE.ipa Payload
+
+          # 对 Runtime/ 下所有 Mach-O 文件做 ad-hoc 签名（不注入主 entitlement，仅 -S）。
+          # 注意：`file -b | grep -q` 在 `set -o pipefail` 下可能因 grep 提前退出触发 SIGPIPE(141) 而误判；
+          # 先用 $() 取描述再 case 匹配，避免管道与提前退出。
+          SIGNED_COUNT=0
+          while IFS= read -r -d '' f; do
+            desc="$(file -b "$f" || true)"
+            case "$desc" in
+              *Mach-O*)
+                ldid -S "$f"
+                SIGNED_COUNT=$((SIGNED_COUNT + 1))
+                ;;
+            esac
+          done < <(find "$APP/Runtime" -type f -print0)
+          echo "已对 $SIGNED_COUNT 个 Runtime Mach-O 文件执行 ldid -S"
+
+          # zip 使用 -qry 保留符号链接
+          cd build/ipa && zip -qry FCL-CE.ipa Payload
+          ls -la FCL-CE.ipa
+
+      # v0.3.4 R1 打包后校验：版本、关键库、arm64 架构、Lucida 已剔除。
+      - name: Verify embedded runtime in IPA payload
+        run: |
+          set -euo pipefail
+          APP="build/ipa/Payload/FCL-CE.app"
+          RT="$APP/Runtime"
+
+          echo "=== JRE 校验（4 套） ==="
+          check_jre() {
+            local dir="$1"
+            local expected="$2"
+            local libjvm="$3"
+            local libjli="$4"
+            local base="$RT/java_runtimes/$dir"
+            if [ ! -f "$base/release" ]; then
+              echo "错误：$dir 缺少 release"
+              exit 1
+            fi
+            local version
+            version=$(awk -F= '/^JAVA_VERSION=/{gsub(/"/, "", $2); print $2; exit}' "$base/release")
+            if [ "$version" != "$expected" ]; then
+              echo "错误：$dir JAVA_VERSION=$version，期望 $expected"
+              exit 1
+            fi
+            if [ ! -f "$base/$libjvm" ]; then
+              echo "错误：$dir 缺少 libjvm ($libjvm)"
+              exit 1
+            fi
+            if [ ! -f "$base/$libjli" ]; then
+              echo "错误：$dir 缺少 libjli ($libjli)"
+              exit 1
+            fi
+            echo "OK  $dir  JAVA_VERSION=$version  libjvm+libjli 存在"
+          }
+          check_jre "java-8-openjdk"  "1.8.0_472" "lib/server/libjvm.dylib" "lib/jli/libjli.dylib"
+          check_jre "java-17-openjdk" "17.0.20"  "lib/server/libjvm.dylib" "lib/libjli.dylib"
+          check_jre "java-21-openjdk" "21.0.8"   "lib/server/libjvm.dylib" "lib/libjli.dylib"
+          check_jre "java-25-openjdk" "25.0.4"   "lib/server/libjvm.dylib" "lib/libjli.dylib"
+          JRE_COUNT=$(find "$RT/java_runtimes" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+          if [ "$JRE_COUNT" -ne 4 ]; then
+            echo "错误：JRE 目录数量为 $JRE_COUNT，期望 4"
+            exit 1
+          fi
+
+          echo "=== LWJGL 校验（3 套） ==="
+          check_lwjgl() {
+            local ver="$1"
+            local base="$RT/lwjgl/$ver"
+            if [ ! -f "$base/lwjgl-$ver.jar" ]; then
+              echo "错误：LWJGL $ver 缺少 jar"
+              exit 1
+            fi
+            for lib in liblwjgl.dylib libglfw.dylib liblwjgl_opengl.dylib libopenal.dylib; do
+              if [ ! -f "$base/natives/$lib" ]; then
+                echo "错误：LWJGL $ver 缺少 natives/$lib"
+                exit 1
+              fi
+            done
+            echo "OK  LWJGL $ver  jar + natives 存在"
+          }
+          check_lwjgl "3.3.3"
+          check_lwjgl "3.3.6"
+          check_lwjgl "3.4.1"
+
+          echo "=== 渲染器校验（5 类） ==="
+          RENDERER_FILES=(
+            "renderers/libgl4es_114.dylib"
+            "renderers/libMoltenVK.dylib"
+            "renderers/libOSMesa.8.dylib"
+            "renderers/libglapi.0.dylib"
+            "renderers/libvirgl_test_server.dylib"
+            "renderers/libEGL.framework/libEGL"
+            "renderers/libEGL.framework/Info.plist"
+            "renderers/libGLESv2.framework/libGLESv2"
+            "renderers/libGLESv2.framework/Info.plist"
+          )
+          for rel in "${RENDERER_FILES[@]}"; do
+            if [ ! -f "$RT/$rel" ]; then
+              echo "错误：缺少渲染器文件 $rel"
+              exit 1
+            fi
+          done
+          RENDERER_LIBS=$(ls -1 "$RT/renderers" 2>/dev/null | wc -l | tr -d ' ')
+          echo "OK  渲染器文件齐全（renderers 顶层条目 $RENDERER_LIBS 个）"
+
+          echo "=== 架构校验（所有 Runtime Mach-O 必须含 arm64 且不含 x86_64/i386） ==="
+          MACHO_COUNT=0
+          while IFS= read -r -d '' f; do
+            desc="$(file -b "$f" || true)"
+            case "$desc" in
+              *Mach-O*)
+                MACHO_COUNT=$((MACHO_COUNT + 1))
+                archs=$(lipo -archs "$f" 2>/dev/null | tr -d '\n' | sed 's/^ *//;s/ *$//' || true)
+                has_arm64=0
+                case "$desc" in
+                  *arm64*) has_arm64=1 ;;
+                esac
+                if [ "$archs" = "arm64" ] || [ "$archs" = "arm64e" ]; then
+                  # 单架构 arm64 / arm64e，通过
+                  :
+                elif [ -z "$archs" ] && [ "$has_arm64" -eq 1 ]; then
+                  # lipo 不可用时退回 file 判定
+                  :
+                else
+                  echo "错误：$f 架构为 [$archs]，要求仅 arm64"
+                  exit 1
+                fi
+                ;;
+            esac
+          done < <(find "$RT" -type f -print0)
+          if [ "$MACHO_COUNT" -eq 0 ]; then
+            echo "错误：Runtime/ 下未发现任何 Mach-O 文件"
+            exit 1
+          fi
+          echo "OK  $MACHO_COUNT 个 Mach-O 文件均含 arm64"
+
+          echo "=== Lucida 字体剔除校验 ==="
+          LUCIDA=$(find "$RT" -type f -iname 'Lucida*.ttf' -print -quit)
+          if [ -n "$LUCIDA" ]; then
+            echo "错误：仍存在 Lucida 字体：$LUCIDA"
+            exit 1
+          fi
+          echo "OK  Lucida*.ttf 数量为 0"
+
+          echo "=== 汇总 ==="
+          TOTAL_FILES=$(find "$RT" -type f | wc -l | tr -d ' ')
+          RUNTIME_SIZE=$(du -sh "$RT" | awk '{print $1}')
+          IPA_SIZE=$(du -sh build/ipa/Payload | awk '{print $1}')
+          echo "JRE 套数：$JRE_COUNT"
+          echo "渲染库顶层条目：$RENDERER_LIBS"
+          echo "Runtime 总文件数：$TOTAL_FILES"
+          echo "Runtime 解压大小：$RUNTIME_SIZE"
+          echo "IPA（Payload）大小：$IPA_SIZE"
+          echo "注意：R1 仅完成资产随包内置，JLI 启动与图形/输入桥尚未接通，本版不能进游戏、未真机验证。"
 
       - name: List export result
         run: ls -la build/ipa

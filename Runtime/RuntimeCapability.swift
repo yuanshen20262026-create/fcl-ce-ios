@@ -15,7 +15,7 @@ enum JniChainStatus: Equatable {
         case .notImplemented:
             return "未实现"
         case .codeReadyUnverified:
-            return "代码链路已实现，须真机侧载 + 部署 JRE 后验证"
+            return "代码链路已实现，JRE 已随包内置（R1）；须接通 JLI 启动并真机验证"
         case .failedOnDevice(let reason):
             return "真机链路失败：\(reason)"
         case .verifiedOnDevice:
@@ -39,7 +39,7 @@ enum SubsystemChainStatus: Equatable {
         case .notImplemented:
             return "未实现"
         case .codeReadyUnverified:
-            return "代码链路已实现，须真机侧载 + 部署 JRE/图形库后验证"
+            return "代码链路已实现，JRE/渲染库已随包内置（R1）；须接通桥接并真机验证，本版不能进游戏"
         case .failedOnDevice(let reason):
             return "真机链路失败：\(reason)"
         case .verifiedOnDevice:
