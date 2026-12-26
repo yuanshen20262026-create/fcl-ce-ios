@@ -152,6 +152,41 @@ enum ArchiveService {
         return .success(output)
     }
 
+    /// 列出 zip 内全部文件条目名（不读内容；v0.3.2 供资源包/光影包扫描判定目录结构与图标）。
+    /// 能力边界：不支持 ZIP64 与加密条目；不校验 CRC。
+    static func listEntries(zip source: URL) -> Result<[String], FclError> {
+        let data: Data
+        do {
+            data = try Data(contentsOf: source)
+        } catch {
+            return .failure(FclError.make("ARCHIVE_READ_FAILED", "无法读取压缩文件", underlying: error))
+        }
+        guard let endOffset = findEndRecord(data) else {
+            return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "不是合法的 ZIP 文件（缺少结束记录）"))
+        }
+        let entryCount = Int(readU16(data, endOffset + 10))
+        var centralOffset = Int(readU32(data, endOffset + 16))
+        var names: [String] = []
+
+        for _ in 0..<entryCount {
+            guard centralOffset + 46 <= data.count,
+                  readU32(data, centralOffset) == centralHeaderMagic else {
+                return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 中央目录损坏"))
+            }
+            let nameLength = Int(readU16(data, centralOffset + 28))
+            let extraLength = Int(readU16(data, centralOffset + 30))
+            let commentLength = Int(readU16(data, centralOffset + 32))
+            guard let nameData = slice(data, centralOffset + 46, nameLength),
+                  let rawName = String(data: nameData, encoding: .utf8) else {
+                return .failure(FclError.make("ARCHIVE_BAD_NAME", "ZIP 文件名无法解码"))
+            }
+            centralOffset += 46 + nameLength + extraLength + commentLength
+            if rawName.hasSuffix("/") || isUnsafePath(rawName) { continue }
+            names.append(normalizedEntryName(rawName))
+        }
+        return .success(names)
+    }
+
     /// 把目录打包为 zip（使用 stored 方法，保证跨版本稳定；不依赖外部压缩库）。
     static func pack(directory source: URL, to destination: URL) -> Result<URL, FclError> {
         let manager = FileManager.default

@@ -1,17 +1,44 @@
 [
   {
+    "renderer": "automatic",
+    "note": "由策略层按设备档位与模组列表自动选择；图形转译链未集成、未打包任何二进制，需真机 spike 验证。",
+    "recommended": true,
+    "minIOS": "15.0",
+    "tags": ["default", "strategy"]
+  },
+  {
     "renderer": "metalGL",
-    "note": "通用兼容后端，适合大多数设备与模组。",
-    "recommended": true
+    "note": "通用 OpenGL → Metal 兼容后端，适合大多数设备与模组。",
+    "recommended": true,
+    "minIOS": "15.0",
+    "tags": ["compat", "metal"]
   },
   {
     "renderer": "metalVulkan",
-    "note": "需设备支持 Vulkan 能力，部分模组需额外配置。",
-    "recommended": false
+    "note": "经 Vulkan → Metal 转译；需设备支持 Vulkan 能力，部分模组需额外配置。",
+    "recommended": false,
+    "minIOS": "15.0",
+    "tags": ["vulkan", "experimental"]
   },
   {
-    "renderer": "automatic",
-    "note": "由策略层按设备档位与模组列表自动选择。",
-    "recommended": true
+    "renderer": "gl4es",
+    "note": "GL4ES 兼容层（策略层 RendererBackend 标识，未集成、未打包任何二进制）。",
+    "recommended": false,
+    "minIOS": "15.0",
+    "tags": ["compat"]
+  },
+  {
+    "renderer": "moltenVK",
+    "note": "MoltenVK 转译后端（策略层 RendererBackend 标识；Khronos 已弃用、社区维护，未集成二进制）。",
+    "recommended": false,
+    "minIOS": "15.0",
+    "tags": ["vulkan"]
+  },
+  {
+    "renderer": "zink",
+    "note": "Zink 实验后端（策略层 RendererBackend 标识；未集成二进制，需真机 spike）。",
+    "recommended": false,
+    "minIOS": "15.0",
+    "tags": ["experimental"]
   }
 ]

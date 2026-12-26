@@ -11,6 +11,7 @@ struct WorldListView: View {
     @State private var feedback = ""
     @State private var shareItems: [Any] = []
     @State private var showShareSheet = false
+    @State private var rulesWorld: WorldInfo? = nil
 
     private var profileId: String { container.configStore.configuration.activeProfileIdentifier ?? "" }
     private var worlds: [WorldInfo] { container.worldStore.list(profileId: profileId) }
@@ -25,6 +26,7 @@ struct WorldListView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         HStack(spacing: 12) {
+                            Button("游戏规则") { rulesWorld = world }
                             Button("备份") { backup(world) }
                             Button("还原最新") { restoreLatest(world) }
                             Button("导出") { export(world) }
@@ -73,6 +75,10 @@ struct WorldListView: View {
         }
         .sheet(isPresented: $showShareSheet) {
             ActivityShareSheet(items: shareItems)
+        }
+        .sheet(item: $rulesWorld) { world in
+            WorldGameRulesView(world: world, profileId: profileId)
+                .environmentObject(container)
         }
     }
 

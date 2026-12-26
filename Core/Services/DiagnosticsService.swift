@@ -12,7 +12,7 @@ final class DiagnosticsService {
         var text: String
     }
 
-    /// 读取指定通道已有日志并结束流（实时尾部轮询仍待后续批次）。
+    /// 读取指定通道已有日志并结束流（一次性读取；实时尾部轮询见 `logTail(channel:offset:)`）。
     func streamLogs(channel: Logging.Channel = .launcher) -> AsyncStream<String> {
         AsyncStream { continuation in
             let url = self.logFile(channel)
@@ -20,6 +20,18 @@ final class DiagnosticsService {
             continuation.yield(String(data: data, encoding: .utf8) ?? "")
             continuation.finish()
         }
+    }
+
+    /// 日志文件路径（L-05，v0.3.2 供实时尾部轮询直接读文件）。
+    func logFileURL(channel: Logging.Channel = .launcher) -> URL {
+        logFile(channel)
+    }
+
+    /// 增量读取日志尾部（L-05，v0.3.2）：按 `offset` 只返回新增行；
+    /// 文件被截断/轮转（offset 超过文件长度）自动从头读并标记 `truncated`。
+    func logTail(channel: Logging.Channel = .launcher, offset: UInt64) -> LogTailReader.ReadResult {
+        let data = AtomicFile.readIfExists(from: logFile(channel)) ?? Data()
+        return LogTailReader.readNewLines(from: data, offset: offset)
     }
 
     /// 按行建立偏移索引（L-05）：避免整份日志反复切分。
@@ -118,5 +130,68 @@ final class DiagnosticsService {
 
     private func logFile(_ channel: Logging.Channel) -> URL {
         Paths.logsRoot.appendingPathComponent(channel == .launcher ? "launcher.log" : "game.log")
+    }
+}
+
+/// 日志尾部增量读取器（L-05，v0.3.2）：
+/// 记录已读字节偏移，只返回新增行；纯函数 `readNewLines(from:offset:)` 可离线断言。
+/// 边界：文件被截断或轮转（offset 超过文件长度）时自动回退从头读并标记 `truncated`；
+/// 末尾不完整行按一行输出（日志写入均带换行，影响仅限外部追加的半行）。
+struct LogTailReader: Equatable {
+    /// 一次增量读取的结果。
+    struct ReadResult: Equatable {
+        var lines: [String] = []
+        var newOffset: UInt64 = 0
+        var truncated: Bool = false
+    }
+
+    /// 已读偏移（字节）。
+    private(set) var offset: UInt64 = 0
+
+    /// 重置偏移（下次从头读）。
+    mutating func reset() {
+        offset = 0
+    }
+
+    /// 按当前偏移读取新增行并推进偏移。
+    mutating func consume(fileData: Data) -> ReadResult {
+        let result = LogTailReader.readNewLines(from: fileData, offset: offset)
+        offset = result.newOffset
+        return result
+    }
+
+    /// 纯函数：从 `data` 的 `offset` 字节处读取到末尾，按换行拆分为行；
+    /// `offset` 超过数据长度视为截断/轮转，从头读取并标记 `truncated`。
+    static func readNewLines(from data: Data, offset: UInt64) -> ReadResult {
+        let bytes = [UInt8](data)
+        let total = UInt64(bytes.count)
+        var truncated = false
+        var start = 0
+        if offset > total {
+            truncated = true
+            start = 0
+        } else {
+            start = Int(offset)
+        }
+        guard start < bytes.count else {
+            return ReadResult(lines: [], newOffset: total, truncated: truncated)
+        }
+        var lines: [String] = []
+        var current: [UInt8] = []
+        var index = start
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte == 0x0A {
+                lines.append(String(decoding: current, as: UTF8.self))
+                current.removeAll(keepingCapacity: true)
+            } else if byte != 0x0D {
+                current.append(byte)
+            }
+            index += 1
+        }
+        if !current.isEmpty {
+            lines.append(String(decoding: current, as: UTF8.self))
+        }
+        return ReadResult(lines: lines, newOffset: total, truncated: truncated)
     }
 }

@@ -1,38 +1,38 @@
-# FCL-CE iOS 移植清单（v0.3.1）
+# FCL-CE iOS 移植清单（v0.3.2）
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.3.1（对应 IPA 0.3.1 / 构建 32）；上一版 v0.3.0（IPA 0.3.0 / 构建 31） |
+| 文档版本 | v0.3.2（对应 IPA 0.3.2 / 构建 33）；上一版 v0.3.1（IPA 0.3.1 / 构建 32） |
 | 日期 | 2026-12-26 |
 | 适用代码 | `/workspace/FCL-iOS`（Swift 5.9，最低 iOS 15.0，GPL-3.0，洁净室原创启动器层） |
 | 对齐基线 | `docs/ios-feature-parity-prd.md` 的 13 个功能域、151 项编号（L/V/D/M/W/B/R/SH/P/A/S/N/T） |
 | 状态依据 | **逐项按当前代码事实判定**（读文件 / grep 确认路径），不照抄 PRD 的「可实现性」列 |
-| 本轮范围 | 启动器层 6 项（L-08 快照回退真正生效、L-09/L-10 诊断与反馈闭环、M-05 模组清单本地解析、M-09 导出模组清单到剪贴板、V-13 Java 推荐 UI、W-01 世界目录扫描 + level.dat 解析） |
+| 本轮范围 | v0.3.2 启动器层 6 项（世界游戏规则管理 + NBT 完整读写/gzip 写回、R-01 资源包目录真实扫描、SH-01 光影包目录真实扫描、SH-05 渲染器兼容规则库真实读取 6 条、L-05 日志实时尾部轮询、A-09 账户凭据迁移 Keychain） |
 | 合规声明 | 社区非官方版，与 FCL-Team 官方无关；保留 FCL-Team 署名。官方地址：<https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5> |
 
 ## 0. 状态图例
 
 | 图例 | 含义 |
 |---|---|
-| ✅ | 已移植，且本轮（v0.3.1）或既有云端 macOS 编译验证通过；启动器层功能行为完整（不含运行时执行） |
+| ✅ | 已移植，且本轮（v0.3.2）或既有云端 macOS 编译验证通过；启动器层功能行为完整（不含运行时执行） |
 | 🟡 | 部分实现：仅有模型 / Store / 示例数据 / 占位 UI / 未接入口；或明细中明确写了「未实现」的缺口 |
 | ⚠️ | 依赖游戏运行时（JVM / Metal / JIT / 输入注入 / 网络栈等），需真机；启动器层只到框架、模型或策略 |
 | ❌ | iOS 不适用（Android 专属机制、体系差异或无对应 API），明确不做 |
 
-> 「v0.3.1 改动」列：`是` = 本轮 v0.3.1 有代码改动；`否` = 本轮未改动（沿用既有实现）。
+> 「v0.3.2 改动」列：`是` = 本轮 v0.3.2 有代码改动；`否` = 本轮未改动（沿用既有实现）。
 > 「iOS 代码位置」列为真实文件路径；写「（无对应实现）」表示该功能点在当前仓库中没有任何对应代码（诚实标记缺口）。
 
 ---
 
 ## 1. 启动（Launch，L-01~L-12）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | L-01 | 启动游戏：命令行拼装、options.txt 生成、环境准备 | ⚠️ | `Features/Launch/LaunchView.swift`、`Core/Services/LaunchService.swift`、`Runtime/RuntimeBridge.swift` | 否 | JVM 参数拼装/预览为纯函数（`assembleJvmArguments`、`LaunchPreview`）；实际执行交 `RuntimeBridge.start()`（恒失败，禁静默成功）。options.txt 生成未实现 |
 | L-02 | 首次启动极简引导 | ✅ | `Features/Launch/FirstRunGuideView.swift` | 否 | 三步（选实例→选渲染器→完成）写 `ConfigStore`（`activeProfileIdentifier` / `renderer`） |
 | L-03 | 无账户启动引导 | ✅ | `Features/Launch/LaunchView.swift`（`accountCard`） | 否 | 无账户时显示引导文案；账户列表为空也允许启动（无账户启动） |
 | L-04 | 启动进度遮罩 / 加载进度 | ✅ | `Features/Launch/LaunchProgressOverlay.swift`、`LaunchView.startLaunch()` | 否 | 自绘覆盖层 + 进度文案；收起为 1.6s 固定延时（无真实进度事件，因运行时未集成） |
-| L-05 | 崩溃页长日志流式索引 + 虚拟滚动 | 🟡 | `Features/Launch/CrashDiagnosisView.swift`、`Core/Services/DiagnosticsService.swift` | 否 | 偏移索引 `indexLines` + `LazyVStack` 截尾 500 行已有；`streamLogs` 为一次性读文件，实时尾部轮询未实现 |
+| L-05 | 崩溃页长日志流式索引 + 虚拟滚动 | ✅ | `Features/Launch/CrashDiagnosisView.swift`、`Core/Services/DiagnosticsService.swift` | **是（本轮实时尾部轮询）** | 偏移索引 `indexLines` + `LazyVStack` 截尾 500 行；v0.3.2 新增 `LogTailReader`（纯函数 `readNewLines(from:offset:)` 按字节偏移增量取行，文件截断/轮转自动从头读并标 `truncated`）与 `DiagnosticsService.logTail(channel:offset:)`；崩溃诊断页 `Timer`（0.8 秒）增量追加、「开始/暂停跟随」并显示「实时跟随中/已暂停」，离开页面停止。边界：每次轮询整读文件再按偏移切片（超大日志受单文件读取限制），非文件系统事件监听 |
 | L-06 | 崩溃诊断规则库 + 人话提示 | ✅ | `Core/Services/DiagnosticsRuleService.swift`、`CrashDiagnosisView.swift` | 否 | 优先读 bundle 的 `diagnosis_rules.json`，缺失用内置兜底规则；`NSRegularExpression` 匹配输出结论 + 建议 |
 | L-07 | 一键修复并重试（切渲染器/内存/Java） | ✅ | `CrashDiagnosisView.quickFix()` | 否 | 配置层原子改写（渲染器回自动、最大堆 ≤ 1024 MB）；「重启生效」依赖运行时 |
 | L-08 | 稳定配置快照 + 一键回退 | ✅ | `Core/Models/LaunchSnapshot.swift`、`Core/Stores/LaunchSnapshotStore.swift`、`Core/Services/SnapshotRollbackService.swift`、`Features/Launch/CrashDiagnosisView.swift`、`Features/Launch/LaunchView.swift` | **是（本轮回退真正写回）** | `LaunchSnapshot` 新增可选字段 `renderer/heapMinimumMB/heapMaximumMB/runtimeTag/wantsJit/jvmTuningPreset`，自定义 Codable 兼容旧 JSON；`LaunchView.startLaunch()` 启动前打快照；`CrashDiagnosisView.rollback()` 经纯函数 `SnapshotRollback.apply` 合并后原子写回 `ConfigStore`，空快照/坏值/写盘失败均给明确中文原因（`SNAPSHOT_EMPTY` 等） |
@@ -43,7 +43,7 @@
 
 ## 2. 版本（Versions，V-01~V-15）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | V-01 | 版本列表（搜索/筛选/收藏置顶/分类指示） | ✅ | `Features/Versions/VersionListView.swift`、`Core/Stores/ProfileStore.swift` | 否 | 列表 + 搜索 + 收藏筛选 + `sortedForDisplay` 收藏置顶；分类指示未做 |
 | V-02 | 新建/重命名/复制/深度删除实例 | 🟡 | `VersionListView.swift`、`ProfileStore.swift` | 否 | 新建、删除已接；重命名、复制、深度删除（连目录）缺 |
@@ -63,7 +63,7 @@
 
 ## 3. 下载（Download，D-01~D-16）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | D-01 | 下载页 8 标签（游戏/整合包/模组/蓝图/资源包/世界/光影/收藏） | ✅ | `Features/Download/DownloadHomeView.swift`、`Core/Services/SourceCatalogService.swift` | 否 | 8 标签容器切换真实可用；各标签内容由共享目录承载（当前为示例数据，见 D-12/D-13） |
 | D-02 | 下载引擎（断点续传 / SHA1 校验 / 多线程队列） | ✅ | `Core/Services/DownloadService.swift` | 否 | `Range` 续传、SHA1 校验、队列、取消、进度流（URLSession）；串行执行 |
@@ -84,7 +84,7 @@
 
 ## 4. 模组（Mods，M-01~M-15）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | M-01 | 模组列表（扫描/增量加载/排序/搜索筛选） | 🟡 | `Features/Manage/ModListView.swift`、`Core/Stores/ModStore.swift`、`Core/Services/ModManifestParser.swift` | **是（本轮加扫描）** | 列表/搜索/排序/启停写回与 `.disabled` 重命名落地；**新增「扫描 mods 目录」**（读 `.jar` / `.jar.disabled`，解析清单，未解析标「未解析」并保留索引条目）。仍缺口：增量加载未做（每次全量扫描合并索引） |
 | M-02 | 模组详情 + 复选框可见性 | ✅ | `Features/Manage/ModInfoView.swift` | 否 | 详情卡 + 启用开关写回 `ModStore` |
@@ -104,7 +104,7 @@
 
 ## 5. 世界（Worlds，W-01~W-08）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | W-01 | 世界列表 / 详情（saves 扫描、level.dat） | ✅ | `Core/Services/WorldScanner.swift`、`Core/Stores/WorldStore.swift`、`Features/Manage/WorldListView.swift` | **是（本轮真实扫描 + level.dat 解析）** | 世界页新增「重新扫描世界」：扫描 `saves/` 一级子目录，统计字节数/修改时间；`level.dat` 按 RFC 1952 剥 gzip 头尾后用系统 `Compression` 解 raw deflate，再按 NBT 读取 `Data.LevelName`/`Data.Version.Name`/`DataVersion`/`Difficulty`；失败回退目录名并标注名称来源；合并索引不丢失既有条目（来源区分「扫描」/「索引」）。边界：inflate 运行时正确性待真机确认；不做 region 区块校验；DataVersion 映射只列确定项 |
 | W-02 | 世界导入 / 导出 | ✅ | `WorldListView.swift`（`importWorld` / `export`）、`Core/Utils/ArchiveService.swift` | **是（本轮加导出 + 系统分享）** | 导入 zip 解包落 `saves/`；导出 `saves/<世界目录>` → `Paths.tempRoot/导出-<世界名>-<时间戳>.zip` 并弹 `ActivityShareSheet`；失败给明确中文原因 |
@@ -117,7 +117,7 @@
 
 ## 6. 蓝图（Blueprints，B-01~B-05）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | B-01 | 管理蓝图页（下载/导入/刷新/搜索/多选删除/重命名/详情） | 🟡 | `Features/Manage/BlueprintListView.swift` | 否 | 搜索/导入/收藏/删除；下载、刷新、重命名、详情、多选缺（缺口） |
 | B-02 | 自动识别投影后缀（.litematic/.schematic/.schem/.nbt） | ✅ | `Core/Models/Blueprint.swift`（`format(from:)`）、`Core/Stores/BlueprintStore.swift` | 否 | 后缀集合识别；未知后缀保留原样标签 |
@@ -127,22 +127,22 @@
 
 ## 7. 资源包（Resource Packs，R-01~R-04）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
-| R-01 | 资源包管理页 | 🟡 | `Features/Manage/ResourcePackListView.swift`、`Core/Stores/ResourcePackStore.swift` | 否 | 列表/启停/删除基于索引；未扫描 `resourcepacks/`（缺口） |
+| R-01 | 资源包管理页 | ✅ | `Core/Services/ResourcePackScanner.swift`、`Core/Stores/ResourcePackStore.swift`、`Features/Manage/ResourcePackListView.swift`、`Core/Models/ResourcePack.swift` | **是（本轮真实扫描）** | 扫描 `resourcepacks/` 下目录与 zip：读 `pack.mcmeta` 解析 `pack_format` 与 `description`（字符串 / `{"text"}` / `{"translate"}` 兜底）；zip 经 `ArchiveService.listEntries/readEntries` 读条目并标注 `pack.png`/`assets`（不解析图像）；合并索引保留 identifier/isEnabled/isFavorite 且不丢未在磁盘的索引条目；「重新扫描资源包」显示统计，空目录明确提示。边界：zip 仅读 `pack.mcmeta`（≤256KB），不校验版本真实兼容性，不做超大 pack.png 图标处理（见 R-04） |
 | R-02 | 资源包下载 / 导入 / 删除 | 🟡 | `ResourcePackListView.swift`、`ResourcePackStore.swift` | 否 | 导入（文件面板）与删除可用；下载入口未接（缺口） |
 | R-03 | 多文件选择导入 | 🟡 | `ResourcePackListView.swift` | 否 | 目前单文件选择，未开多选（缺口） |
 | R-04 | 超大 pack.png 图标处理 | 🟡 | （无对应实现） | 否 | 未实现（缺口） |
 
 ## 8. 光影（Shaders，SH-01~SH-11）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
-| SH-01 | 光影包管理页 | 🟡 | `Features/Manage/ShaderPackListView.swift`、`Core/Stores/ShaderPackStore.swift` | 否 | 列表/启停/删除/兼容提示展示；未扫描 `shaderpacks/`（缺口） |
+| SH-01 | 光影包管理页 | ✅ | `Core/Services/ShaderPackScanner.swift`、`Core/Stores/ShaderPackStore.swift`、`Features/Manage/ShaderPackListView.swift`、`Core/Models/ShaderPack.swift` | **是（本轮真实扫描）** | 扫描 `shaderpacks/` 下目录与 zip：判定是否含 `shaders/` 目录结构或 `shaders.properties`；从 `shaders/lang/zh_cn.lang`（回退 `en_us.lang`）读 `profile.*` 展示名（失败回退目录名/文件名）；兼容提示「包含 iris 特性，可能需要 Iris」/「OptiFine 风格」/「未发现 shaders 目录」；合并索引保留 identifier/isEnabled；「重新扫描光影包」显示统计与空目录提示。边界：只读结构/属性/语言文件（≤256KB），不解析 GLSL，不注入渲染 |
 | SH-02 | 光影下载 / 导入 | 🟡 | `ShaderPackListView.swift` | 否 | 导入可用；下载源未接（缺口） |
 | SH-03 | 光影管理 tab | ✅ | `Features/Manage/ManageHomeView.swift` | 否 | 管理页光影独立入口与计数 |
 | SH-04 | 渲染器选择（GL4ES/VirGL/Zink/MobileGlues/SimpleFPEWrapper/OSMesa） | ⚠️ | `Features/Settings/RendererSettingsView.swift`、`Runtime/RendererPolicy.swift` | 否 | 选择与持久化已实现；渲染后端实际执行依赖运行时 |
-| SH-05 | 渲染器兼容提示规则库（renderer_compat.json 3→6 条） | 🟡 | `Resources/Rules/renderer_compat.json`、`DiagnosticsRuleService`（兜底 `r-renderer`） | 否 | 资源内含 3 条规则，但**无 Swift 代码读取**（仅 `RendererSettingsView` 文案提及）；6 条扩展与按规则提示未实现（缺口） |
+| SH-05 | 渲染器兼容提示规则库（renderer_compat.json 3→6 条） | ✅ | `Resources/Rules/renderer_compat.json`、`Core/Services/RendererCompatRules.swift`、`Features/Settings/RendererSettingsView.swift` | **是（本轮真实读取）** | 规则扩到 6 条，`renderer` id 全部取自现有枚举（`LaunchOptions.RendererChoice`：automatic/metalGL/metalVulkan；`RendererBackend`：gl4es/moltenVK/zink），每含 `note`/`recommended`/`minIOS`/`tags`；`RendererCompatRules.load(from:)` 从 Bundle 加载（失败回退内置静态 6 条），`match(rendererId:rules:)` 纯函数命中并在渲染器设置页展示 note、推荐标记与最低 iOS；未知渲染器回退「无规则，按默认策略」。边界：设置页只能选 3 个 RendererChoice，gl4es/moltenVK/zink 规则仅策略层可见；不驱动真实渲染 |
 | SH-06 | 设备 GPU 智能推荐渲染器 | ✅ | `Runtime/RendererPolicy.recommended(for:hint:)` | 否 | 按运行时能力位/提示给推荐（纯函数）；真机 GPU 档位探测缺 |
 | SH-07 | 渲染器托管模式 + 版本跟随 | ✅ | `RendererSettingsView.swift`（`smartAssist.rendererManaged` / `versionFollow`） | 否 | 开关持久化并写入 `ConfigStore` |
 | SH-08 | 每版本渲染器覆盖 | ✅ | `Core/Models/LauncherProfile.swift`（`rendererOverride`）、`RendererSettingsView.swift` | 否 | 每实例覆盖字段与设置页展示；写入入口为 profile 字段（UI 编辑缺） |
@@ -152,7 +152,7 @@
 
 ## 9. 整合包（Modpacks，P-01~P-08）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | P-01 | 整合包下载（Curse/Modrinth） | 🟡 | `Features/Download/SharedCatalogView.swift` | 否 | 共享下载页；整合包条目为示例数据，真实数据源未接（缺口） |
 | P-02 | 本地整合包导入 | ✅ | `Features/Manage/ModpackListView.swift`、`Core/Services/ModpackService.swift` | 否 | 系统文件面板选 zip/json，按扩展名走清单安装或 MultiMC 导入 |
@@ -165,7 +165,7 @@
 
 ## 10. 账户（Accounts，A-01~A-09）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | A-01 | 离线账户 | ✅ | `Features/Accounts/AccountListView.swift`、`Core/Stores/AccountStore.swift` | 否 | 本地档案建模 + 添加/删除 + 选中标识 |
 | A-02 | 微软 OAuth 设备码登录（实时进度 / 可取消） | 🟡 | `Features/Accounts/MicrosoftLoginView.swift`、`Core/Services/AuthService.swift` | 否 | `ASWebAuthenticationSession` 启动与回调已接；Xbox Live / MC 令牌交换为 TODO（缺口） |
@@ -175,11 +175,11 @@
 | A-06 | 皮肤 3D 预览（动画 / 皮肤层 / 双指设置） | 🟡 | `Features/Accounts/SkinPreviewView.swift`、`SkinPreviewService.buildScene` | 否 | SceneKit 场景/相机/灯光/可旋转；纹理传入为 nil（占位角色），动画/层切换缺（缺口） |
 | A-07 | 披风管理 + 预览 | 🟡 | `SkinPreviewService.buildCharacterNode(skin:cape:)` | 否 | 披风几何/材质支持；管理界面与下载缓存缺（缺口） |
 | A-08 | 离线账户一次性合规提示 | ✅ | `Features/Accounts/OfflineNoticeView.swift` | 否 | `@AppStorage` 记住已读；声明不上传、遵守条款 |
-| A-09 | 登录凭据仅本地存储（不上传） | 🟡 | `Core/Stores/AccountStore.swift`（JSONStore） | 否 | 仅本地 JSON 落盘；未使用 Keychain/加密存储（缺口） |
+| A-09 | 登录凭据仅本地存储（不上传） | ✅ | `Core/Services/KeychainStore.swift`、`Core/Stores/AccountStore.swift` | **是（本轮迁移 Keychain）** | `KeychainStore`（`kSecClassGenericPassword`，service=bundle id（缺省 `com.fclce.ios.accounts`），account=`account:<identifier>`）存 accessToken；`AccountStore` 写入优先 Keychain、JSON 中已迁移账户 token 置空（`sanitizedForPersistence` 纯函数）；读取优先 Keychain、缺失回退旧 JSON 明文并自动迁移后重写清除明文；删除同步删 Keychain；失败不崩溃并回退 JSON 明文。边界：无签名/ad-hoc 环境 Keychain 可能失败（`errSecMissingEntitlement`）→ 明文回退；`Account` 仅有 accessToken 字段，refreshToken 未建模；真机迁移路径待验证 |
 
 ## 11. 设置（Settings，S-01~S-24）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | S-01 | 检查更新 / 更新说明 | ✅ | `Features/Settings/UpdateNoticeView.swift`、`Core/Services/UpdateCheckService.swift` | 否 | 四态（检查中/已是最新/发现新版本/检查失败），失败态绝不显示「已是最新」；含 IPA 链接复制与侧载文档 |
 | S-02 | 导出日志 | 🟡 | `Features/Settings/DiagnosticsExportView.swift`、`Core/Services/DiagnosticsService.swift` | **是（本轮反馈包接分享 + 诊断报告复制）** | 诊断包（launcher+game 日志合并文本）仍仅落 `cacheRoot` 并提示文件名，未弹分享面板；反馈包已接 `ActivityShareSheet` 系统分享；诊断报告复制见 L-10 |
@@ -208,7 +208,7 @@
 
 ## 12. 联机（Multiplayer，N-01~N-10）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | N-01 | 多人联机教程入口（开房 / 加入） | ✅ | `Features/Multiplayer/MultiplayerHomeView.swift` | 否 | 本地教程卡片（局域网说明 + 中继 spike 声明） |
 | N-02 | 红石联机：局域网开房 / 加入 | ⚠️ | `Core/Services/MultiplayerService.swift`（`hostLAN` / `join`）、`RoomListView.swift` | 否 | 会话记录与地址复制可跑；实际网络栈依赖运行时 |
@@ -223,7 +223,7 @@
 
 ## 13. 工具（Controls / Misc，T-01~T-14）
 
-| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.1 改动 | 备注（验证方式 / 缺口） |
+| 编号 | 功能点 | 状态 | iOS 代码位置 | v0.3.2 改动 | 备注（验证方式 / 缺口） |
 |---|---|---|---|---|---|
 | T-01 | 触控布局编辑器（摇杆/按钮/方向控件） | ✅ | `Features/Controls/TouchLayoutEditorView.swift`、`Core/Models/TouchLayout.swift` | **是（本轮加阈值/键值编辑）** | 归一化坐标画布 + 按钮/方向盘展示 + 属性编辑；拖拽移动未实现 |
 | T-02 | 控制布局管理（复制/重命名/删除/排序/组显隐） | 🟡 | `Core/Stores/LayoutStore.swift`、`Features/Controls/ControlPaletteView.swift` | 否 | 复制/删除/按名排序有；重命名缺，拖动排序仅会话内（缺口） |
@@ -248,25 +248,38 @@
 
 | 功能域 | 项数 | ✅ | 🟡 | ⚠️ | ❌ |
 |---|---:|---:|---:|---:|---:|
-| 启动（L） | 12 | 10 | 1 | 1 | 0 |
+| 启动（L） | 12 | 11 | 0 | 1 | 0 |
 | 版本（V） | 15 | 6 | 9 | 0 | 0 |
 | 下载（D） | 16 | 8 | 8 | 0 | 0 |
 | 模组（M） | 15 | 7 | 8 | 0 | 0 |
 | 世界（W） | 8 | 5 | 3 | 0 | 0 |
 | 蓝图（B） | 5 | 2 | 3 | 0 | 0 |
-| 资源包（R） | 4 | 0 | 4 | 0 | 0 |
-| 光影（SH） | 11 | 4 | 3 | 4 | 0 |
+| 资源包（R） | 4 | 1 | 3 | 0 | 0 |
+| 光影（SH） | 11 | 6 | 1 | 4 | 0 |
 | 整合包（P） | 8 | 2 | 6 | 0 | 0 |
-| 账户（A） | 9 | 3 | 6 | 0 | 0 |
+| 账户（A） | 9 | 4 | 5 | 0 | 0 |
 | 设置（S） | 24 | 11 | 7 | 3 | 3 |
 | 联机（N） | 10 | 6 | 0 | 4 | 0 |
 | 工具（T） | 14 | 5 | 4 | 3 | 2 |
-| **合计** | **151** | **69** | **62** | **15** | **5** |
+| **合计** | **151** | **74** | **57** | **15** | **5** |
 
-> 说明：上表数字由 151 行表格逐行统计得出（✅ 69 + 🟡 62 + ⚠️ 15 + ❌ 5 = 151），脚本复核一致。
-> 本轮 v0.3.1 状态变化（7 项 🟡 → ✅）：L-08、L-09、L-10、V-13、M-05、M-09、W-01；M-01 与 S-02 仍为 🟡（备注已更新为真实能力与缺口）。
+> 说明：上表数字由 151 行表格逐行统计得出（✅ 74 + 🟡 57 + ⚠️ 15 + ❌ 5 = 151），脚本复核一致。
+> 本轮 v0.3.2 状态变化（5 项 🟡 → ✅）：L-05、R-01、SH-01、SH-05、A-09；其余项备注未变（沿用 v0.3.1 判定），部分项新能力/边界已按代码事实写入备注（如 R-04 仍 🟡：图标不解析）。
 
-### 本轮 v0.3.1 的移植点对应条目
+### 本轮 v0.3.2 的移植点对应条目
+
+| 本轮项 | 对应 PRD 编号 | 改动文件 | 状态与边界 |
+|---|---|---|---|
+| 版本号 0.3.2 / 33 | S-16 | `App/Info.plist`（关于页读包内版本，无需改） | ✅ 构建号递增 |
+| 世界游戏规则管理 + 完整 NBT 读写/gzip 写回 | W-01（扩展，对应安卓 v0.3.2） | `Core/Utils/NBTCodec.swift`、`Core/Utils/GzipCodec.swift`、`Core/Services/GameRulesService.swift`、`Features/Manage/WorldGameRulesView.swift`、`Features/Manage/WorldListView.swift` | ✅ 45 条规则（分组/类型/默认值/中文名对齐安卓）、未知键保留与类型推断、变更键只替换对应 StringTag、NBT→gzip→压缩自检→`level.dat.bak`→原子替换；缺失/gzip 或 NBT 失败/缺 GameRules 给空态并禁用保存。边界：不提供「恢复默认」批量按钮；`COMPRESSION_ZLIB` 运行时 inflate 待真机；不做 region 校验 |
+| 资源包目录真实扫描 | R-01（兼 R-02） | `Core/Services/ResourcePackScanner.swift`、`Core/Utils/ArchiveService.swift`（`listEntries`）、`Core/Stores/ResourcePackStore.swift`、`Core/Models/ResourcePack.swift`、`Features/Manage/ResourcePackListView.swift` | ✅ 目录 + zip 扫描、`pack.mcmeta` 解析、图标仅标注、合并保序保留启用状态、空目录提示。边界：仅读 `pack.mcmeta`，不解析 pack.png 图像 |
+| 光影包目录真实扫描 | SH-01（兼 SH-02） | `Core/Services/ShaderPackScanner.swift`、`Core/Stores/ShaderPackStore.swift`、`Core/Models/ShaderPack.swift`、`Features/Manage/ShaderPackListView.swift` | ✅ 目录 + zip 扫描、shaders 结构判定、`profile.*` 展示名、iris/OptiFine/缺目录提示。边界：只读结构与语言文件，不解析 GLSL、不渲染 |
+| 渲染器兼容规则库真实读取（6 条） | SH-05 | `Resources/Rules/renderer_compat.json`、`Core/Services/RendererCompatRules.swift`、`Features/Settings/RendererSettingsView.swift` | ✅ Bundle 加载 + 静态兜底 + 命中/回退 + 设置页展示 note/推荐标记。边界：不驱动真实渲染后端 |
+| 日志实时尾部轮询 | L-05 | `Core/Services/DiagnosticsService.swift`（`LogTailReader` / `logTail`）、`Features/Launch/CrashDiagnosisView.swift` | ✅ 0.8 秒增量读取、截断/轮转从头读、截尾 500 行、开始/暂停 + 状态文案、离开页面停止。边界：整文件读取后切片，非文件监听 |
+| 账户凭据迁移 Keychain | A-09 | `Core/Services/KeychainStore.swift`、`Core/Stores/AccountStore.swift` | ✅ Keychain 主存 + JSON 置空 + 旧明文自动迁移 + 降级回退。边界：无签名环境 Keychain 可能失败；refreshToken 未建模 |
+| 纯函数自检断言 | 跨域 | `Core/Utils/PortingSelfCheck.swift`、`Features/Settings/RuntimeSelfCheckView.swift` | ✅ 本轮新增 44 条，断言合计 98 条（`UIScale` 11 + `PortingSelfCheck` 87） |
+
+### 上一轮 v0.3.1 的移植点对应条目（历史留档）
 
 | 本轮项 | 对应 PRD 编号 | 改动文件 | 状态与边界 |
 |---|---|---|---|
@@ -295,16 +308,16 @@
 
 1. **版本安装链路仍是占位**（V-03/V-04/V-05/V-07）：清单 URL 含 `placeholder`，加载器只合成元数据；无法真正装出一个可切换的版本。这是「版本域」最大的功能缺口。
 2. **下载页条目仍为示例数据**（D-01/D-12/D-13/P-01/M-01）：`SourceCatalogService.sampleEntries()` 只返回 2 条示例；真实数据源（Mojang / Modrinth / CurseForge）未接入。
-3. **本地目录扫描只补了模组与世界**（R-01/SH-01 仍缺；M-01 无增量加载）：`resourcepacks/`、`shaderpacks/` 仍无目录扫描器，只靠索引 JSON；模组扫描为每次全量合并索引。
+3. **模组扫描无增量加载**（M-01）：`mods/` 扫描为每次全量合并索引（资源包/光影本轮已改为真实目录扫描，但同样为全量）。
 4. **微软 OAuth 令牌交换未完成**（A-02）：`AuthService` 仅 `ASWebAuthenticationSession` 起停，Xbox Live / Minecraft token 交换为 TODO。
-5. **模组/整合包依赖自动下载未接线**（M-06/D-09/P-03）：缺失前置能算出来（现基于真实清单解析），但没有真的入下载队列。
+5. **模组/整合包依赖自动下载未接线**（M-06/D-09/P-03）：缺失前置能算出来，但没有真的入下载队列。
 6. **重试与地区策略缺失**（D-05/D-06/D-07/D-16）：无 6 次/4 次重试、无并发实测测速、无大陆地区自动切源。
-7. **崩溃/诊断闭环只剩日志实时轮询**（L-05）：L-08 快照回退、L-09 反馈包分享、L-10 诊断报告复制已闭环；`streamLogs` 仍为一次性读文件，实时尾部轮询未做。
-8. **账户凭据存储未加密**（A-09）：现为明文 JSON；应迁移 Keychain。
-9. **多语言切换无入口**（S-04）：`preferredLanguageTag` 未被读取，资源仅有 en/zh-Hans。
-10. **渲染器兼容规则库未被读取**（SH-05）：`Resources/Rules/renderer_compat.json` 仅 3 条且无代码加载，渲染失败只靠诊断兜底规则。
-11. **启动器完整性校验未做**（T-13）：无 IPA 哈希/Commit 校验（Android 侧对应 `T-13` 的「改校验 IPA」）。
-12. **动画/自定义视频背景与图标自定义**（S-08/S-10）：只有静态图分支，没有自定义视频与音量；无菜单图标/光标自定义入口。
+7. **多语言切换无入口**（S-04）：`preferredLanguageTag` 未被读取，资源仅有 en/zh-Hans。
+8. **启动器完整性校验未做**（T-13）：无 IPA 哈希/Commit 校验。
+9. **动画/自定义视频背景与图标自定义**（S-08/S-10）：只有静态图分支，没有自定义视频与音量；无菜单图标/光标自定义入口。
+10. **资源包/光影包图标与渲染未接**（R-04/SH-02）：`pack.png` 仅标注不解析（图标不显示），光影不注入渲染、下载源未接。
+11. **账户 refreshToken 与真机 Keychain 迁移未验证**（A-09 边界）：`Account` 仅 accessToken；无签名环境 Keychain 可能失败并回退 JSON 明文。
+12. **世界区块/存档完整性校验未做**（W-01/W-03/W-08）：只读 `level.dat` 必要字段与 GameRules，不校验 region；下载世界自动安装与上游同步未实现。
 
 ## 16. 运行时待真机清单（⚠️ 项汇总，共 15 项）
 
@@ -362,8 +375,30 @@
 
 ---
 
+## 17.2 安卓 v0.3.2（世界游戏规则管理）iOS 侧对照
+
+安卓 v0.3.2 新增世界详情页底部「游戏规则管理」入口与 `GameRulePage`（分组展示 45 条规则、
+布尔开关 + 整数校验、未知键类型推断与保留、恢复默认、页面内返回按钮）、`GameRuleNbt`
+（只替换目标 StringTag 写回、失败回滚并 Toast）、`GameRules.kt` 纯逻辑与中英文本地化
+（versionCode 33 / 0.3.2）。
+
+| 能力点 | 安卓 v0.3.2 | iOS v0.3.2 对等状态 | iOS 依据 / 差异（诚实边界） |
+|---|---|---|---|
+| 游戏规则管理入口 | 世界详情页底部「游戏规则管理」入口 | ✅ 对等 | `WorldListView` 每个世界行新增「游戏规则」按钮 → `WorldGameRulesView`（sheet + 页面内「关闭」返回按钮） |
+| 规则表（45 条 / 分组 / 类型 / 默认值 / 范围） | `GameRules.kt` `GameRuleDefinitions` | ✅ 对等（id/类型/默认值/范围/分组一致） | `GameRulesService.rules`（45 条，6 分组，中文名）；纯 Swift 实现，未复制 Kotlin 代码 |
+| 布尔开关 / 整数校验 | `FCLSwitch` + `IntegerError`（EMPTY/NOT_INTEGER/OUT_OF_RANGE） | ✅ 对等 | Toggle + 数字键盘 TextField；`validateInteger` 返回 `empty/notInteger/outOfRange`，实时校验并在保存前全量复校验，非法禁用保存 |
+| 未知规则键推断与保留 | `GameRuleNbt.unknownKeys` + `GameRuleLogic.inferType` | ✅ 对等 | 未知 StringTag 键可编辑（仅接受 true/false 或整数），非 String 标签只读列出并原样写回；条目顺序与值保持 |
+| 写回方式 | `GameRuleNbt` 只替换目标 StringTag，gzip 写回 `level.dat`，失败回滚 + Toast | ✅ 同思路（实现为完整 NBT 树往返 + 先写临时文件原子替换） | `GameRulesService.save`：变更键只替换对应 StringTag → NBT 序列化 → gzip → 压缩自检 → 先落 `level.dat.bak`（保留最新一份）→ 原子替换 `level.dat`；失败返回明确原因且原文件不被破坏 |
+| 恢复默认 | 有「恢复默认」按钮（批量写默认值） | ❌ 未提供 | iOS 仅展示每条规则默认值与「未写入按默认显示」提示，需用户逐项改回；本清单如实标注差异 |
+| 本地化 | 中/英文字符串资源 | 🟡 界面中文硬编码 | iOS 页面文案为简体中文硬编码（与现有启动器页面一致），未接 `Localizable.strings`（S-04 同类缺口） |
+| 交互细节 | 即时提交/离开页前提交挂起编辑 | ✅ 等价 | iOS 采用显式「保存到 level.dat」按钮；保存成功后重读 `level.dat` 并调用 `WorldStore.scanDirectory` 刷新索引（合并式不丢条目） |
+
+> 结论：安卓 v0.3.2 的游戏规则管理在 iOS 侧**已实现同等核心能力**（入口、45 条规则、布尔/整数编辑与校验、未知键保留、gzip 写回与失败不破坏原文件），差异仅「恢复默认」按钮与本地化资源，已在上表与本清单逐项标注。
+
+---
+
 ## 18. 验证方式说明
 
 - **编译验证**：GitHub Actions `build-ios.yml`（`macos-latest`）`xcodegen generate` + `xcodebuild archive`（禁签名）+ `ldid` 注入 + 打包 `FCL-CE.ipa`，产物 artifact 名 `FCL-CE-IPA`。
-- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 51 条（`UIScale` 11 + `PortingSelfCheck` 40，本轮 v0.3.1 新增 24 条：快照回退/旧快照解码 5、诊断报告 3、模组清单解析 6、Java 推荐 3、level.dat NBT/gzip/回退 7）。
+- **纯函数断言**：`ThemeContrast.assertions()`、`UpdateCheckPolicy.assertions()`、`UIScale.assertions()`、`PortingSelfCheck.assertions()` 在设置页 / 运行时自检页直接展示，全部确定性、无外部依赖。当前合计 98 条（`UIScale` 11 + `PortingSelfCheck` 87；v0.3.2 新增 44 条：gzip 往返与 CRC32 3、NBT 往返/保序 4、游戏规则逻辑 8、GameRules 提取/写回/空态 7、pack.mcmeta 与旧 JSON 5、光影判定 5、渲染器规则 5、日志尾部 4、Keychain JSON 3）。注：v0.3.1 文档所记 40 条为误计，实际该版为 43 条，已按脚本复核更正）。
 - **真机未验证**：运行时（JVM/Metal/JIT/输入注入）、ZIP `deflate` 与 `level.dat` gzip 的 `COMPRESSION_ZLIB` inflate 兼容性、真实网络认证/下载链路、`UIActivityViewController` 在 iPad 的 popover 表现，均需真机验证，本清单不视为已完成。

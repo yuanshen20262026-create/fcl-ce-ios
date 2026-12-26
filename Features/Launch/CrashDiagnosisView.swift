@@ -1,9 +1,12 @@
 import SwiftUI
 import UIKit
+import Combine
 
 /// 崩溃诊断页（L-05~L-10）：长日志虚拟滚动（按行索引）+ 诊断结论 + 修复/回退/导出/复制。
 /// v0.3.1：回退稳定配置真正写回 `ConfigStore`（经 `SnapshotRollback` 纯函数合并），
 /// 新增「复制诊断报告」写剪贴板，反馈包导出接入 `ActivityShareSheet`。
+/// v0.3.2（L-05）：日志改为 `Timer`（0.8 秒）增量尾部轮询（`LogTailReader` 偏移读取，
+/// 截断/轮转回退从头读），支持开始/暂停跟随并显示「实时跟随中/已暂停」，离开页面停止。
 struct CrashDiagnosisView: View {
     @EnvironmentObject private var container: AppContainer
     @Environment(\.presentationMode) private var presentationMode
@@ -13,9 +16,14 @@ struct CrashDiagnosisView: View {
     @State private var feedback = ""
     @State private var shareItems: [Any] = []
     @State private var showShareSheet = false
+    // L-05（v0.3.2）：日志实时尾部轮询（增量偏移 + 定时器 + 开始/暂停）。
+    @State private var isFollowing = true
+    @State private var tailOffset: UInt64 = 0
+    @State private var followStatus = "实时跟随中（每 0.8 秒增量读取）"
 
     private let diagnostics = DiagnosticsService.shared
     private let ruleService = DiagnosticsRuleService.shared
+    private let tailTimer = Timer.publish(every: 0.8, on: .main, in: .common).autoconnect()
 
     var body: some View {
         NavigationView {
@@ -51,6 +59,17 @@ struct CrashDiagnosisView: View {
                 }
                 .frame(maxHeight: .infinity)
 
+                HStack(spacing: 8) {
+                    Button(isFollowing ? "暂停跟随" : "开始跟随") {
+                        toggleFollowing()
+                    }
+                    .buttonStyle(.bordered)
+                    Text(followStatus)
+                        .font(.caption)
+                        .foregroundStyle(isFollowing ? Color.secondary : Color.orange)
+                    Spacer()
+                }
+
                 HStack(spacing: 12) {
                     Button("一键修复") { quickFix() }
                     Button("回退稳定配置") { rollback() }
@@ -69,24 +88,58 @@ struct CrashDiagnosisView: View {
                     Button("关闭") { presentationMode.wrappedValue.dismiss() }
                 }
             }
-            .onAppear(perform: load)
+            .onAppear(perform: startFollowing)
+            .onDisappear(perform: stopFollowing)
+            .onReceive(tailTimer) { _ in
+                if isFollowing { pollTail() }
+            }
             .sheet(isPresented: $showShareSheet) {
                 ActivityShareSheet(items: shareItems)
             }
         }
     }
 
-    private func load() {
-        let stream = diagnostics.streamLogs(channel: .launcher)
-        Task {
-            for await text in stream {
-                let lines = text.split(separator: "\n").map(String.init)
-                await MainActor.run {
-                    logLines = Array(lines.suffix(500))
-                    conclusions = ruleService.match(text)
-                }
+    /// 开始实时跟随：重置偏移并立即读取已有日志。
+    private func startFollowing() {
+        isFollowing = true
+        followStatus = "实时跟随中（每 0.8 秒增量读取）"
+        tailOffset = 0
+        logLines = []
+        pollTail()
+    }
+
+    /// 页面关闭/消失时停止轮询（定时器订阅随视图生命周期结束）。
+    private func stopFollowing() {
+        isFollowing = false
+        followStatus = "已暂停（离开页面已停止读取）"
+    }
+
+    /// 切换开始 / 暂停跟随。
+    private func toggleFollowing() {
+        isFollowing.toggle()
+        if isFollowing {
+            followStatus = "实时跟随中（每 0.8 秒增量读取）"
+            pollTail()
+        } else {
+            followStatus = "已暂停"
+        }
+    }
+
+    /// 增量读取日志尾部并追加：文件截断/轮转时从头读并清空旧行；始终保留最多 500 行。
+    private func pollTail() {
+        let result = diagnostics.logTail(channel: .launcher, offset: tailOffset)
+        if result.truncated {
+            logLines = []
+            Logging.note("日志尾部轮询检测到截断/轮转，已从头读取")
+        }
+        tailOffset = result.newOffset
+        if !result.lines.isEmpty {
+            logLines.append(contentsOf: result.lines)
+            if logLines.count > 500 {
+                logLines = Array(logLines.suffix(500))
             }
         }
+        conclusions = ruleService.match(logLines.joined(separator: "\n"))
     }
 
     private func quickFix() {

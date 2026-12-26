@@ -66,14 +66,15 @@ struct RuntimeSelfCheckView: View {
 
     // MARK: - v0.3.0 移植自检（纯函数断言）
 
-    /// 把 v0.3.0/v0.3.1 纯函数断言直接展示出来：UI 缩放六档映射、摇杆疾跑阈值/键值、
-    /// 旧布局与分享码兼容、快照回退、诊断报告、模组清单解析、Java 推荐、世界 level.dat 解析。
-    /// 断言全部为确定性纯函数，无外部依赖，不触发任何网络或运行时调用。
+    /// 把 v0.3.0/v0.3.1/v0.3.2 纯函数断言直接展示出来：UI 缩放六档映射、摇杆疾跑阈值/键值、
+    /// 旧布局与分享码兼容、快照回退、诊断报告、模组清单解析、Java 推荐、世界 level.dat 解析、
+    /// gzip/NBT 往返、游戏规则逻辑与写回保序、资源包/光影扫描判定、渲染器兼容规则、日志尾部增量、Keychain JSON。
+    /// 断言全部为确定性纯函数，无外部依赖，不触发任何网络、Keychain 或运行时调用。
     private var portingSelfCheckCard: some View {
         let assertions = PortingSelfCheck.assertions()
         let passed = assertions.filter { $0.passed }.count
         return VStack(alignment: .leading, spacing: 8) {
-            Label("v0.3.1 移植自检（快照回退 / 诊断报告 / 模组清单 / Java 推荐 / 世界扫描）", systemImage: "checkmark.seal")
+            Label("v0.3.2 移植自检（游戏规则/NBT+gzip / 资源包与光影扫描 / 渲染器规则 / 日志尾部 / Keychain JSON）", systemImage: "checkmark.seal")
                 .font(.headline)
             Text("\(passed)/\(assertions.count) 通过")
                 .font(.subheadline.bold())

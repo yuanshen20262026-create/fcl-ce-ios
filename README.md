@@ -63,3 +63,7 @@ Xcode 中选择 scheme `FCL-CE`，Target 选任意 iOS 15+ 模拟器或真机即
 
 - 当前开发沙箱为 Linux，**无 macOS / Xcode / iOS SDK**，因此**未在本地编译、未签名、未真机验证 IPA**。
 - Swift 语法按 iOS 15 + Xcode 15（Swift 5.9）约束编写，需以云端构建与真机结果为准。
+- v0.3.2 边界：`Compression` 的 `COMPRESSION_ZLIB` inflate/deflate 真机兼容性待确认（游戏规则写盘前有压缩自检兜底）；
+  `KeychainStore` 在无签名/ad-hoc 环境下可能失败，`AccountStore` 会自动回退 JSON 明文（保留令牌不丢）并在日志标注；
+  资源包/光影扫描只读清单与语言文件，不解析图像/GLSL；本轮仍为启动器层，不能进游戏。
+  详见 `docs/ios-parity-checklist.md`。
