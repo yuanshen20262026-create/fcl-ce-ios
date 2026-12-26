@@ -141,7 +141,7 @@
 | SH-02 | 光影下载 / 导入 | 🟡 | `ShaderPackListView.swift` | 否 | 导入可用；下载源未接（缺口） |
 | SH-03 | 光影管理 tab | ✅ | `Features/Manage/ManageHomeView.swift` | 否 | 管理页光影独立入口与计数 |
 | SH-04 | 渲染器选择（GL4ES/VirGL/Zink/MobileGlues/SimpleFPEWrapper/OSMesa） | ⚠️ | `Features/Settings/RendererSettingsView.swift`、`Runtime/RendererPolicy.swift` | 否 | 选择与持久化已实现；渲染后端实际执行依赖运行时 |
-| SH-05 | 渲染器兼容提示规则库（renderer_compat.json 3→6 条） | 🟡 | `DiagnosticsRuleService`（兜底 `r-renderer`）、`RendererPolicy` | 否 | 兜底渲染失败规则有；`renderer_compat.json` 规则库与 6 条扩展未建（缺口） |
+| SH-05 | 渲染器兼容提示规则库（renderer_compat.json 3→6 条） | 🟡 | `Resources/Rules/renderer_compat.json`、`DiagnosticsRuleService`（兜底 `r-renderer`） | 否 | 资源内含 3 条规则，但**无 Swift 代码读取**（仅 `RendererSettingsView` 文案提及）；6 条扩展与按规则提示未实现（缺口） |
 | SH-06 | 设备 GPU 智能推荐渲染器 | ✅ | `Runtime/RendererPolicy.recommended(for:hint:)` | 否 | 按运行时能力位/提示给推荐（纯函数）；真机 GPU 档位探测缺 |
 | SH-07 | 渲染器托管模式 + 版本跟随 | ✅ | `RendererSettingsView.swift`（`smartAssist.rendererManaged` / `versionFollow`） | 否 | 开关持久化并写入 `ConfigStore` |
 | SH-08 | 每版本渲染器覆盖 | ✅ | `Core/Models/LauncherProfile.swift`（`rendererOverride`）、`RendererSettingsView.swift` | 否 | 每实例覆盖字段与设置页展示；写入入口为 profile 字段（UI 编辑缺） |
@@ -288,7 +288,7 @@
 7. **崩溃/诊断闭环部分未接**（L-05/L-08/L-09/L-10）：日志实时尾部轮询、快照真正回退、反馈包分享面板、诊断文本复制均缺。
 8. **账户凭据存储未加密**（A-09）：现为明文 JSON；应迁移 Keychain。
 9. **多语言切换无入口**（S-04）：`preferredLanguageTag` 未被读取，资源仅有 en/zh-Hans。
-10. **渲染器兼容规则库未建**（SH-05）：只有兜底规则，没有 `renderer_compat.json`。
+10. **渲染器兼容规则库未被读取**（SH-05）：`Resources/Rules/renderer_compat.json` 仅 3 条且无代码加载，渲染失败只靠诊断兜底规则。
 11. **启动器完整性校验未做**（T-13）：无 IPA 哈希/Commit 校验（Android 侧对应 `T-13` 的「改校验 IPA」）。
 12. **动画/自定义视频背景与图标自定义**（S-08/S-10）：只有静态图分支，没有自定义视频与音量。
 
