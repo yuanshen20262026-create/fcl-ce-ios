@@ -21,7 +21,7 @@ struct WorldListView: View {
                 ForEach(worlds) { world in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(world.worldName).font(.headline)
-                        Text("\(world.minecraftVersion) · \(world.byteSize / 1024) KB")
+                        Text("\(world.minecraftVersion) · \(world.byteSize / 1024) KB · 来源：\(world.sourceDisplayName) · 名称来源：\(world.nameSourceDisplayName)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         HStack(spacing: 12) {
@@ -43,6 +43,12 @@ struct WorldListView: View {
                 }
             } header: {
                 Text("世界（\(worlds.count)）")
+            }
+            Section {
+                Button("重新扫描世界") { scanWorlds() }
+                Text("扫描 \(Paths.savesDirectory(profileId: profileId).path) 下的一级子目录：读取 level.dat（gzip + NBT）取世界名/版本/难度，解析失败回退目录名并标注；不丢失既有索引条目（来源区分「扫描」/「索引」）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Button("导入世界 zip") { showImporter = true }
@@ -67,6 +73,28 @@ struct WorldListView: View {
         }
         .sheet(isPresented: $showShareSheet) {
             ActivityShareSheet(items: shareItems)
+        }
+    }
+
+    /// 重新扫描 saves/ 目录（W-01，v0.3.1）；失败与统计都给出明确中文反馈。
+    private func scanWorlds() {
+        guard !profileId.isEmpty else {
+            feedback = "扫描失败：当前未选中实例（请先选择实例）"
+            return
+        }
+        switch container.worldStore.scanDirectory(profileId: profileId) {
+        case .failure(let error):
+            feedback = "扫描失败：\(error.reason)"
+            Logging.error("世界目录扫描失败：\(error.reason)")
+        case .success(let report):
+            feedback = "已扫描 \(report.scannedCount) 个世界目录：level.dat 解析成功 \(report.levelDatParsedCount)，名称回退目录名 \(report.fallbackNameCount)；新增 \(report.addedCount)，更新 \(report.updatedCount)，保留索引条目 \(report.keptIndexCount)"
+            Logging.structured("世界目录扫描完成", fields: [
+                "saves": report.savesPath,
+                "scanned": "\(report.scannedCount)",
+                "parsed": "\(report.levelDatParsedCount)",
+                "fallback": "\(report.fallbackNameCount)",
+                "keptIndex": "\(report.keptIndexCount)"
+            ])
         }
     }
 

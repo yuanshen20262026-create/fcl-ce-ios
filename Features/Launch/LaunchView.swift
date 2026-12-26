@@ -124,6 +124,8 @@ struct LaunchView: View {
     private func startLaunch() {
         launchMessage = "正在校验实例并拼装命令…"
         showProgress = true
+        // L-08：启动前记录一份稳定配置快照（含渲染器/内存/运行时等字段，供崩溃页真正回退）。
+        captureStableSnapshot()
         Task {
             let result = await launchService.launch(
                 profileId: selectedProfileId,
@@ -144,6 +146,24 @@ struct LaunchView: View {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
             showProgress = false
+        }
+    }
+
+    /// 启动前打稳定配置快照（L-08）；落盘失败只记日志，不阻塞启动，但绝不静默（日志可查）。
+    private func captureStableSnapshot() {
+        guard !selectedProfileId.isEmpty else { return }
+        let options = container.configStore.configuration.launchOptions
+        let data = container.configStore.encodedConfiguration()
+        do {
+            _ = try container.snapshotStore.capture(
+                profileId: selectedProfileId,
+                configuration: data,
+                rendererTag: options.renderer.rawValue,
+                note: "启动前快照",
+                options: options
+            )
+        } catch {
+            Logging.error("稳定配置快照保存失败：\(error.localizedDescription)")
         }
     }
 }

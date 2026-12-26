@@ -14,6 +14,8 @@ struct LaunchOptions: Codable, Hashable {
     var resolution: Int = 0
     var fullscreen: Bool = false
     var jvmTuningPreset: String = "balanced"
+    // v0.3.1：配置的 Java 主版本（仅启动器层记录，运行时待真机）
+    var javaMajorVersion: Int? = nil
 
     /// 渲染后端选择（策略层在后续批次实现）。
     enum RendererChoice: String, Codable, CaseIterable, Hashable {

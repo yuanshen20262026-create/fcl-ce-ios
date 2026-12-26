@@ -84,6 +84,74 @@ enum ArchiveService {
         return .success(written)
     }
 
+    /// 读取 zip 内指定名称条目的内容（不落盘，v0.3.1 供模组清单解析复用）；仅支持 stored(0)/deflate(8)。
+    /// 能力边界：不支持 ZIP64 与加密条目；deflate 的 `COMPRESSION_ZLIB` 兼容性同 `unpack`，运行时待真机验证。
+    static func readEntries(
+        zip source: URL,
+        names: Set<String>,
+        maximumBytes: Int = 2 * 1024 * 1024
+    ) -> Result<[String: Data], FclError> {
+        let data: Data
+        do {
+            data = try Data(contentsOf: source)
+        } catch {
+            return .failure(FclError.make("ARCHIVE_READ_FAILED", "无法读取压缩文件", underlying: error))
+        }
+        guard let endOffset = findEndRecord(data) else {
+            return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "不是合法的 ZIP 文件（缺少结束记录）"))
+        }
+        let entryCount = Int(readU16(data, endOffset + 10))
+        var centralOffset = Int(readU32(data, endOffset + 16))
+        var output: [String: Data] = [:]
+
+        for _ in 0..<entryCount {
+            guard centralOffset + 46 <= data.count,
+                  readU32(data, centralOffset) == centralHeaderMagic else {
+                return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 中央目录损坏"))
+            }
+            let method = readU16(data, centralOffset + 10)
+            let compressedSize = Int(readU32(data, centralOffset + 20))
+            let uncompressedSize = Int(readU32(data, centralOffset + 24))
+            let nameLength = Int(readU16(data, centralOffset + 28))
+            let extraLength = Int(readU16(data, centralOffset + 30))
+            let commentLength = Int(readU16(data, centralOffset + 32))
+            let localOffset = Int(readU32(data, centralOffset + 42))
+
+            guard let nameData = slice(data, centralOffset + 46, nameLength),
+                  let rawName = String(data: nameData, encoding: .utf8) else {
+                return .failure(FclError.make("ARCHIVE_BAD_NAME", "ZIP 文件名无法解码"))
+            }
+            centralOffset += 46 + nameLength + extraLength + commentLength
+            let name = normalizedEntryName(rawName)
+            guard names.contains(name), !rawName.hasSuffix("/"), !isUnsafePath(rawName) else { continue }
+            guard uncompressedSize <= maximumBytes else {
+                return .failure(FclError.make("ARCHIVE_ENTRY_TOO_LARGE", "ZIP 条目过大：\(name)"))
+            }
+            guard localOffset + 30 <= data.count,
+                  readU32(data, localOffset) == localHeaderMagic else {
+                return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 本地文件头损坏"))
+            }
+            let localNameLength = Int(readU16(data, localOffset + 26))
+            let localExtraLength = Int(readU16(data, localOffset + 28))
+            let dataStart = localOffset + 30 + localNameLength + localExtraLength
+            guard let compressed = slice(data, dataStart, compressedSize) else {
+                return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 文件内容越界"))
+            }
+            switch method {
+            case 0:
+                output[name] = compressed
+            case 8:
+                guard let inflated = inflate(compressed, expectedSize: uncompressedSize) else {
+                    return .failure(FclError.make("ARCHIVE_DECOMPRESS_FAILED", "ZIP 条目解压失败：\(name)"))
+                }
+                output[name] = inflated
+            default:
+                return .failure(FclError.make("ARCHIVE_UNSUPPORTED_METHOD", "不支持的 ZIP 压缩方法：\(method)"))
+            }
+        }
+        return .success(output)
+    }
+
     /// 把目录打包为 zip（使用 stored 方法，保证跨版本稳定；不依赖外部压缩库）。
     static func pack(directory source: URL, to destination: URL) -> Result<URL, FclError> {
         let manager = FileManager.default
@@ -187,6 +255,15 @@ enum ArchiveService {
 
     private static func isUnsafePath(_ name: String) -> Bool {
         name.contains("..") || name.hasPrefix("/") || name.contains("\\")
+    }
+
+    /// 归一化条目名：去掉前导 `./`（部分打包器会带）。
+    private static func normalizedEntryName(_ name: String) -> String {
+        var value = name
+        while value.hasPrefix("./") {
+            value = String(value.dropFirst(2))
+        }
+        return value
     }
 
     private static func slice(_ data: Data, _ offset: Int, _ length: Int) -> Data? {

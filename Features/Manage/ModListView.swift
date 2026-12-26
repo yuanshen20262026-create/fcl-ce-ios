@@ -1,6 +1,8 @@
 import SwiftUI
+import UIKit
 
 /// 模组列表（M-01/M-11/M-13）：扫描索引、排序、搜索、导入前快检。
+/// v0.3.1：工具栏菜单新增「扫描 mods 目录」（真实解析 jar 清单）与「导出模组清单」（写剪贴板）。
 struct ModListView: View {
     @EnvironmentObject private var container: AppContainer
     @State private var keyword = ""
@@ -42,7 +44,7 @@ struct ModListView: View {
                                 .foregroundStyle(mod.isActive ? .green : .secondary)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(mod.preferredName).font(.headline)
-                                Text("\(mod.versionLabel) · \(mod.loader.displayName)")
+                                Text("\(mod.versionLabel) · \(mod.loader.displayName)\(mod.sourceTag.isEmpty ? "" : " · \(mod.sourceTag)")")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -51,6 +53,10 @@ struct ModListView: View {
                 }
             } header: {
                 Text("模组（\(visibleMods.count)）")
+            }
+            Section("操作") {
+                Button("扫描 mods 目录") { scanMods() }
+                Button("导出模组清单（复制到剪贴板）") { exportManifest() }
             }
             Section {
                 NavigationLink("依赖与冲突") {
@@ -65,6 +71,14 @@ struct ModListView: View {
         }
         .navigationTitle("模组")
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Menu {
+                    Button("扫描 mods 目录") { scanMods() }
+                    Button("导出模组清单") { exportManifest() }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button(action: { showImport = true }) { Image(systemName: "plus") }
             }
@@ -121,5 +135,46 @@ struct ModListView: View {
         }
         importedName = ""
         showImport = false
+    }
+
+    /// 扫描模组目录并解析清单（M-01/M-05）；失败与统计都给出明确中文反馈。
+    private func scanMods() {
+        guard !profileId.isEmpty else {
+            importFeedback = "扫描失败：当前未选中实例"
+            return
+        }
+        switch container.modStore.scanDirectory(profileId: profileId) {
+        case .failure(let error):
+            importFeedback = "扫描失败：\(error.reason)"
+            Logging.error("模组目录扫描失败：\(error.reason)")
+        case .success(let report):
+            importFeedback = "已扫描 \(report.fileCount) 个 jar：解析成功 \(report.parsedCount)，未解析 \(report.unparsedCount)，新增 \(report.addedCount)，更新 \(report.updatedCount)，保留索引 \(report.keptIndexCount)"
+            Logging.structured("模组目录扫描完成", fields: [
+                "dir": report.directoryPath,
+                "files": "\(report.fileCount)",
+                "parsed": "\(report.parsedCount)",
+                "unparsed": "\(report.unparsedCount)",
+                "added": "\(report.addedCount)",
+                "updated": "\(report.updatedCount)",
+                "keptIndex": "\(report.keptIndexCount)"
+            ])
+        }
+    }
+
+    /// 导出模组清单到系统剪贴板（M-09）；空列表明确提示。
+    private func exportManifest() {
+        let mods = container.modStore.list(profileId: profileId)
+        guard !mods.isEmpty else {
+            importFeedback = "导出失败：当前实例没有模组可导出（可先「扫描 mods 目录」或导入模组）"
+            return
+        }
+        let text = container.modStore.exportManifest(profileId: profileId)
+        guard !text.isEmpty else {
+            importFeedback = "导出失败：清单文本为空"
+            return
+        }
+        UIPasteboard.general.string = text
+        importFeedback = "已复制模组清单到剪贴板（\(mods.count) 个模组，\(text.count) 字符）"
+        Logging.note("已导出模组清单到剪贴板（\(mods.count) 个模组）")
     }
 }

@@ -19,6 +19,11 @@ struct ModDependencyView: View {
 
     var body: some View {
         List {
+            Section("依赖数据来源") {
+                Text("当前参与分析：\(currentMods.count) 个模组。必需依赖来自「模组」页扫描 mods 目录时解析的 fabric.mod.json / quilt.mod.json / mods.toml / mcmod.info；未解析清单的模组仅按文件名参与。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("依赖补全计划") {
                 if plan.missingIdentifiers.isEmpty {
                     Text("依赖已完整").font(.footnote).foregroundStyle(.secondary)

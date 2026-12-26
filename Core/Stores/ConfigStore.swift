@@ -27,6 +27,11 @@ final class ConfigStore: ObservableObject {
         return configuration
     }
 
+    /// 序列化当前配置（v0.3.1：供稳定配置快照落盘复用同一 JSON 编码口径）。
+    func encodedConfiguration() -> Data {
+        return (try? encoder.encode(configuration)) ?? Data()
+    }
+
     func save(_ configuration: AppConfiguration) throws {
         self.configuration = configuration
         let data = try encoder.encode(configuration)
