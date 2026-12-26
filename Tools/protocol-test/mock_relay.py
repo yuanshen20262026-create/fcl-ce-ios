@@ -189,6 +189,9 @@ def serve(result_path, ports_path, timeout):
         final = {"ok": False, "error": "no result: " + repr(exc)}
         _atomic_write_json(result_path, final)
     print("RESULT", json.dumps(final, ensure_ascii=False), flush=True)
+    if final.get("ok"):
+        # 给客户端留出窗口主动调用 stop()，避免控制连接先因本进程退出而关闭。
+        time.sleep(2.0)
     sys.exit(0 if final.get("ok") else 1)
 
 

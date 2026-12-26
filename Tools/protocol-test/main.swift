@@ -303,14 +303,15 @@ let mockOK = gotOK
     && (mockChecks["handshake"] as? Bool) == true
     && (mockChecks["game_received_payload"] as? Bool) == true
     && (mockChecks["echo_roundtrip"] as? Bool) == true
+// 拿到端到端结果后立刻主动 stop()，验证停止清理（mock 进程会留 2 秒退出窗口）。
+engine.stop()
 expect(
     "模拟中继端到端：创建事件 + 数据握手 + 本地游戏端口 + 回程转发",
     mockOK,
     "result=\(resultDict ?? [:])"
 )
 
-engine.stop()
-Thread.sleep(forTimeInterval: 0.2)
+Thread.sleep(forTimeInterval: 0.3)
 if process.isRunning {
     process.terminate()
 }
