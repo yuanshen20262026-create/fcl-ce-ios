@@ -253,7 +253,7 @@ enum JreAssetCatalog {
             extractedRoot: extractedRoot,
             keyDylibURLs: dylibURLs,
             requiresJIT: asset.interpreter.requiresJIT,
-            sandboxNotes: "v0.3.4 R1 起 JRE 已随 IPA 内置（Runtime/java_runtimes/java-*-openjdk，含 libjvm.dylib / libjli.dylib），本 M3 规划路径仅作历史参考；v0.3.5 R2.1 起内置 JRE 已进入 JNI/JLI 自检链路（未真机验证），但游戏启动/图形/输入桥未接通，本版仍不能进游戏、未真机验证。加载仍受 iOS 沙盒 W^X 与 JIT 约束。"
+            sandboxNotes: "v0.3.4 R1 起 JRE 已随 IPA 内置（Runtime/java_runtimes/java-*-openjdk，含 libjvm.dylib / libjli.dylib），本 M3 规划路径仅作历史参考；v0.3.5 R2.1 起内置 JRE 已进入 JNI/JLI 自检链路（未真机验证）；v0.3.6 R2.2 起图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（未真机验证），但表面/GL 上下文与游戏输入注入未接通，本版仍不能进游戏、未真机验证。加载仍受 iOS 沙盒 W^X 与 JIT 约束。"
         )
     }
 }

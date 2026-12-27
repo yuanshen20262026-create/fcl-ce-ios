@@ -337,3 +337,31 @@ GPLv2 §0 涵盖"copying, distribution and modification"；把二进制放在自
 
 - 本产物**仅侧载**（TrollStore / AltStore，ad-hoc 签名 + `get-task-allow`），不进 App Store；App Store 侧另有 Review Guideline 2.5.2 与 DPLA §3.3.1(B) 的独立障碍，与本次决定无关。
 - **结论**：v0.3.4 R1 把「不打包」变成了「打包」，把「潜在义务」变成了「已触发义务」。**风险未消除，反而更实在**；对外发布/商用前必须完成 Gate 2 并取得专业开源律师的书面意见。同时功能侧也未接通：R1 只完成打包，JLI 启动、图形桥、输入桥均未接通，本版不能进游戏、未真机验证（详见 `docs/RUNTIME_ASSETS.md` §6）。
+
+---
+
+## 七、v0.3.6 R2.2 变更记录（2026-12-27）
+
+> 本节为**事后变更记录**，仅在文末追加，不改动上文第三节 Gate 判定、第五节结论与第六节 R2.1/R1 记录；上述结论**全部继续有效**，风险未消除。
+
+### 7.1 第一方 JNI 桥为原创代码，未新增第三方二进制
+
+- 新增 `Tools/graphics-bridge/**`（`src/fclce_bridge.m`、`src/fclce_graphics.m`、`include/fclce_bridge.h` + `java/fclce/bridge/{NativeBridge,InputSink,GraphicsBridgeProbe}.java`）为**本项目原创**的 Objective-C / C / Java 8 源码，随仓库以 GPL-3.0 分发；编译产物 `Runtime/bridge/libfclcebridge.dylib` 由 CI 从上述源码构建，**不是第三方二进制**，不新增第三方资产条目。
+- 该桥**只做**：7 个内置图形库的只读 `dlopen`/`dlsym`/`dlclose` 探测、EGL 初始化探测（`eglGetDisplay` / `eglGetPlatformDisplayEXT` → `eglInitialize` → `eglQueryString` → `eglTerminate`）、JNI 输入事件回环（`fclce/bridge/InputSink`）。**不做**：不创建游戏表面、不创建 GL/EGL 上下文用于渲染、不绑定 `UIView`/`CAMetalLayer`、不注入/不启动游戏。
+
+### 7.2 构建期使用 OpenJDK 8u JNI 头文件（仅编译期，不进 IPA）
+
+- 为使第一方 ObjC 桥在编译期获得与 HotSpot 一致性更高的 JNI 类型定义，`Tools/graphics-bridge/include/` 引入上游 **OpenJDK 8u** 的 `jni.h` 与 `jni_md.h`（原样保留版权头），许可为 **GPL-2.0-only + Classpath-exception-2.0**（CPE 仍只覆盖源文件头含指定声明的类库文件，不覆盖 HotSpot 核心——与第 2.2 节结论一致，本次引入并不改变该边界）。
+- 该两个头文件**仅用于编译期**，**不随 IPA 分发**（不进入 App bundle，CI 打包后校验不包含它们）；来源 URL、许可与「仅编译期」声明见 `Tools/graphics-bridge/include/PROVENANCE.md`，并已在 `docs/THIRD_PARTY_NOTICES.md` 新增「构建期使用的 OpenJDK JNI 头文件（不进 IPA）」条目登记。
+- 仅复制头文件不构成对 OpenJDK 源码的本地修改，本项目未修改 `jni.h` / `jni_md.h` 任何字节（SHA-256 可复算）。
+
+### 7.3 既有 12 项内置资产与其义务未变
+
+- v0.3.4 R1 起随 IPA 内置的 **12 项**第三方资产（4 套 JRE + 3 套 LWJGL + 5 类渲染库）的版本、来源 URL、落点与固定 SHA-256 **本轮未变**；`docs/RUNTIME_ASSETS.md` 的清单与校验口径除新增第一方桥条目外未改动第三方项。
+- **GPLv2 §1/§2/§3 义务仍已被触发、仍未落实**（源码/要约未提供）；Gate 1 其余项、Gate 2、Gate 3 状态**与第六节一致，未推进**；律师书面意见**仍未取得**；Lucida 专有字体 CI 强制剔除与打包后 0 残留校验**继续生效**。
+
+### 7.4 新增的技术事实（不构成法律结论）
+
+- 内置 LWJGL 3.3.3/3.3.6/3.4.1 的 natives 中，`libglfw*`、`libopenal`、`libfreetype`、`libspirv-cross`（以及 3.3.3/3.3.6 的 `libshaderc`）经 Mach-O `LC_BUILD_VERSION` 判定为 **macOS 构建，iOS 不可加载**；R2.2 在自检页与 `docs/RUNTIME_ASSETS.md` §2.4 如实标注（`GraphicsBridge.swift` 的 `LwjglNativePlatformStatus`）。即内置资产中相当一部分**在 iOS 上无法被加载**，这既不是合规放行，也不是「图形链路可用」的证据。
+- 第三方库（GL4ES / MetalANGLE / OSMesa）之间存在 `@rpath/libEGL`、`@rpath/libGLESv2`、`@rpath/libglapi.0.dylib`、`@loader_path/libMoltenVK.dylib` 等加载依赖；R2.2 **未改动任何第三方库二进制**，而是在 App 主二进制新增 `LC_RPATH @executable_path/Runtime/renderers`（`project.yml` 的 `OTHER_LDFLAGS`，CI 打包后以 `otool -l` 校验）。若后续决定改动第三方库的 install name / 依赖，须重新评估对应许可与修改点公开义务（GPLv2 §1/§2）。
+- **功能侧结论不变**：R2.2 只把「图形桥只读探测 / EGL 初始化自检 / JVM 内 native→Java 输入回环自检（Swift 侧推送本轮未启用）」接入用户触发的自检代码路径，**未真机验证**；游戏启动、游戏表面、GL 上下文、渲染到画面、输入注入到游戏均**未接通**，**本版仍不能进游戏**。

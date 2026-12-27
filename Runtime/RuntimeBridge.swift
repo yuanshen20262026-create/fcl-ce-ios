@@ -23,15 +23,15 @@ enum RuntimeUnavailability: String {
     var reason: String {
         switch self {
         case .notIntegrated:
-            return "游戏运行时尚未集成：内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏"
+            return "游戏运行时尚未集成：内置 JRE 已进入 JNI/JLI 自检链路（R2.1），R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（未真机验证），但表面/GL 上下文与游戏输入注入未接通，本版仍不能进游戏"
         case .jitUnavailable:
             return "JIT 不可用，需 TrollStore 或外接电脑 JIT"
         case .graphicsUnsupported:
-            return "图形栈尚未接通：GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl 已随包内置（R1），但转译桥未接通"
+            return "图形栈尚未接通：GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl 与 LWJGL 已随包内置（R1），R2.2 图形桥已接入 7 库 dlopen/符号探测与 MetalANGLE EGL 初始化探测（未真机验证），但未创建游戏表面/GL 上下文、未绑定 UIView/CAMetalLayer，转译桥仍未接通，本版仍不能进游戏"
         case .inputBridgePending:
-            return "输入桥接尚未接通：事件分发管线可用，未注入游戏"
+            return "输入桥接尚未接通：事件分发管线可用，R2.2 已接入 JVM 内 native→Java 输入回环自检（Swift 侧推送本轮未启用，未真机验证），未注入游戏，本版仍不能进游戏"
         case .jvmNotIntegrated:
-            return "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏"
+            return "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（未真机验证），但表面/GL 上下文与游戏输入注入未接通，本版仍不能进游戏"
         }
     }
 }
@@ -163,6 +163,33 @@ final class RuntimeBridge: RuntimeBridging {
         }
     }
 
+    /// 图形桥自检（v0.3.6 R2.2）：转发到 `JliLauncher.shared.runGraphicsBridgeSelfCheck`（同一套
+    /// `JLI_Launch` + 共享单 JVM 门闩），主类为 `fclce.bridge.GraphicsBridgeProbe`。
+    /// 仅写结构化日志；**不**更新 `lastVerifiedJniResult`，也不改变 `start()` / `status()` /
+    /// `isGameRuntimeReady()` 语义；JVM 内 native→Java 输入回环自检由探针的 `nativeInputSelfTest` 完成，
+    /// Swift 侧推送接口保留未启用（JLI 同步返回前 JVM 已销毁）；未真机验证，本版仍不能进游戏。
+    func runGraphicsBridgeSelfCheck(
+        javaMajor: BundledJavaMajor = .default,
+        completion: @escaping (JliSelfCheckResult) -> Void
+    ) {
+        JliLauncher.shared.runGraphicsBridgeSelfCheck(major: javaMajor) { result in
+            var fields = result.logFields()
+            fields["javaMajor"] = "\(javaMajor.rawValue)"
+            fields["mode"] = result.mode.rawValue
+            fields["returnCode"] = result.returnCode.map { "\($0)" } ?? "nil"
+            Logging.structured("图形桥自检（JNI 探测 / EGL 初始化 / JVM 内输入回环自检）完成", fields: fields)
+            completion(result)
+        }
+    }
+
+    /// 图形桥静态探测（v0.3.6 R2.2）：对 IPA 内置的 7 个渲染库做 `dlopen → dlsym → dlclose`，
+    /// 并读取 LWJGL natives 的 Mach-O 平台标记（iOS / macOS / 未知）。
+    /// **注意：会 dlopen 第三方库**，调用方必须在后台队列调用；本方法自身不切队列，
+    /// 不创建任何表面/GL 上下文、不调用 EGL/GL 函数、不注入游戏；未真机验证。
+    func probeGraphicsBridge() -> GraphicsBridgeReport {
+        return GraphicsBridgeProbe.probe(runtimeRoot: BundledJavaRuntimeCatalog.runtimeBaseURL())
+    }
+
     // MARK: - M4 / M5 代码链路静态探测
 
     /// M4 显示桥静态契约探测：只声明契约与所需 native 符号名，不 dlopen / dlsym / 注入。
@@ -252,7 +279,7 @@ final class RuntimeBridge: RuntimeBridging {
                 return (.failedOnDevice(failure.reason), failure.reason)
             }
         }
-        return (.codeReadyUnverified, "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏")
+        return (.codeReadyUnverified, "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（未真机验证），但表面/GL 上下文与游戏输入注入未接通，本版仍不能进游戏")
     }
 
     /// 聚合三路真实探测与 JNI 证据，生成能力快照。
@@ -278,10 +305,10 @@ final class RuntimeBridge: RuntimeBridging {
             minecraftChainStatus: .codeReadyUnverified,
             jitDetail: jitReport.conclusion,
             graphicsDetail: graphicsProbe.summary(),
-            inputDetail: "\(inputSnapshot.summary())（仅事件分发管线，未注入游戏）",
+            inputDetail: "\(inputSnapshot.summary())（仅事件分发管线与 R2.2 JVM 内 native→Java 输入回环自检，未注入游戏；Swift 侧推送本轮未启用）",
             jniDetail: jniDetail,
-            displayDetail: "\(m4Proposal.summary())；转译链=\(m4Chain.summary())；渲染库已随包内置（R1）但转译桥未接通；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；M4 几何自检，非游戏画面 / 非 MC 方块",
-            minecraftDetail: "\(m5Layout.layoutLines().first ?? ".minecraft")；内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通；代码链路已实现、未真机验证；样例数据，非真实 .minecraft",
+            displayDetail: "\(m4Proposal.summary())；转译链=\(m4Chain.summary())；渲染库已随包内置（R1），R2.2 图形桥仅做 dlopen/符号探测与 MetalANGLE EGL 初始化探测（未真机验证），未创建表面/GL 上下文、未注入游戏；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；M4 几何自检，非游戏画面 / 非 MC 方块；本版仍不能进游戏",
+            minecraftDetail: "\(m5Layout.layoutLines().first ?? ".minecraft")；内置 JRE 已进入 JNI/JLI 自检链路（R2.1），R2.2 图形桥接入 JNI 探测/EGL 自检/JVM 内输入回环自检（未真机验证），表面/GL 上下文与输入注入未接通；代码链路已实现、未真机验证；样例数据，非真实 .minecraft；本版仍不能进游戏",
             probedAt: Date()
         )
     }

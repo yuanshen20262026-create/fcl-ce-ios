@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// 运行时自检视图（M2 + M3 本体 + M4/M5 代码链路）：
+/// 运行时自检视图（M2 + M3 本体 + M4/M5 代码链路 + R1/R2.1/R2.2 自检）：
 /// 直观展示「真实 Metal 成帧 / M4 最小立方体几何自检 / 真实 JIT 探测 / JRE 资产清单与部署路径 /
-/// JNI-JVM 链路 / M4 显示桥与结构化转译链 / M5 .minecraft 代码链路 / 能力快照 / 输入事件分发」。
-/// 顶部明确「M4/M5 代码链路已实现但须真机验证、本版仍不能进游戏、start() 仍失败」。
+/// JNI-JVM 链路 / M4 显示桥与结构化转译链 / M5 .minecraft 代码链路 / 能力快照 / 输入事件分发 /
+/// v0.3.5 R2.1 内置 JRE 自检 / v0.3.6 R2.2 图形桥自检（7 库 dlopen 探测 + MetalANGLE EGL 初始化探测 + JVM 内输入回环自检；Swift 侧推送本轮未启用）」。
+/// 顶部明确「M4/M5 与图形桥均为代码链路、须真机验证、本版仍不能进游戏、start() 仍失败」。
 /// 复用 `GameSurfaceHostingView` / `MetalSurfaceTelemetry`，不另造渲染通道。
 struct RuntimeSelfCheckView: View {
     @StateObject private var telemetry = MetalSurfaceTelemetry()
@@ -46,8 +47,16 @@ struct RuntimeSelfCheckView: View {
     @State private var selectedJavaMajor: BundledJavaMajor = .default
     @State private var jliResult: JliSelfCheckResult? = nil
     @State private var jliRunning: Bool = false
-    // JNI 自检运行标记：与 jliRunning 一起互斥禁用两个按钮（单进程仅支持一个 JVM，两链路共享门闩）。
+    // JNI 自检运行标记：与 jliRunning / graphicsBridgeJliRunning / graphicsBridgeProbeRunning 一起互斥禁用
+    // （单进程仅支持一个 JVM，JNI / JLI / 图形桥 JLI 共享门闩；图形库 probe 运行期间也互斥）。
     @State private var jniRunning: Bool = false
+
+    // v0.3.6 R2.2 图形桥（第一方 JNI 桥 + 7 库 dlopen/符号探测 + MetalANGLE EGL 初始化探测 + JVM 内输入回环自检；Swift 侧推送本轮未启用）
+    @State private var graphicsBridgeReport: GraphicsBridgeReport? = nil
+    @State private var graphicsBridgeProbeRunning: Bool = false
+    @State private var graphicsBridgeJliResult: JliSelfCheckResult? = nil
+    @State private var graphicsBridgeJliRunning: Bool = false
+    @State private var jniBridgeStatusText: String = "尚未探测 JNI 桥"
 
     var body: some View {
         ScrollView {
@@ -55,6 +64,7 @@ struct RuntimeSelfCheckView: View {
                 honestyBanner
                 embeddedRuntimeCard
                 jliBootstrapSelfCheckCard
+                graphicsBridgeCard
                 m4RenderChainCard
                 jitCard
                 jreAssetCard
@@ -72,6 +82,9 @@ struct RuntimeSelfCheckView: View {
         .onAppear {
             reloadAll()
             registerInputListener()
+            // 轻量探测第一方 JNI 桥（stat + dlsym，不创建 JVM、不建表面）；
+            // 重活（JVM 内图形桥自检 / 7 库 dlopen）必须由按钮触发。
+            refreshJniBridgeStatus()
         }
         .onDisappear {
             unregisterInputListener()
@@ -90,7 +103,7 @@ struct RuntimeSelfCheckView: View {
         let assertions = PortingSelfCheck.assertions()
         let passed = assertions.filter { $0.passed }.count
         return VStack(alignment: .leading, spacing: 8) {
-            Label("v0.3.4 移植自检（内置运行时资产清点 / 红石隧道协议 / 联机房间码 / 地址解析与诊断 / 端口候选 / 陶瓦特供状态机 / 联机日志）", systemImage: "checkmark.seal")
+            Label("v0.3.6 移植自检（内置运行时资产清点 / 图形桥 JNI/EGL（R2.2） / 红石隧道协议 / 联机房间码 / 地址解析与诊断 / 端口候选 / 陶瓦特供状态机 / 联机日志）", systemImage: "checkmark.seal")
                 .font(.headline)
             Text("\(passed)/\(assertions.count) 通过")
                 .font(.subheadline.bold())
@@ -117,10 +130,10 @@ struct RuntimeSelfCheckView: View {
 
     private var honestyBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("v0.3.5 R2.1：内置 JRE 已进入 JNI/JLI 自检链路（未真机验证），本版仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
+            Label("v0.3.6 R2.2：图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环（未真机验证），本版仍不能进游戏", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("v0.3.5 R2.1 将内置 JRE 8/17/21/25 接入 JNI/JLI 自检链路：JNI 自检改用 IPA 内置 Runtime/java_runtimes/java-*-openjdk（非 Documents 部署路径），并新增 JLI_Launch + 最小主类 fclce.Bootstrap 自检（单进程仅允许一次）；真机需侧载并开启 JIT/TX，模拟器/无 JIT 会失败，未真机验证。JRE 8/17/21/25、GL4ES/MetalANGLE/MoltenVK/OSMesa·Zink/virgl 与 LWJGL 原生库自 R1 随 IPA 内置；但游戏启动、图形转译桥、输入注入桥未接通，本版仍不能进游戏；M4/M5 仍为纯代码链路。start() 仍失败、status() 仍为 .notIntegrated、isGameRuntimeReady() 仍为 false。")
+            Text("v0.3.6 R2.2 把图形桥接到「第一方 JNI 桥 + 库加载/符号解析 + MetalANGLE EGL 初始化探测 + JVM 内 native→Java 输入回环自检」这一层：CI 用 xcrun clang -dynamiclib 编译 Runtime/bridge/libfclcebridge.dylib（导出 4 个 C 符号与 5 个 JNI 函数（含 nativeShutdown），API 版本 1），JLI_Launch 以 fclce.bridge.GraphicsBridgeProbe 为最小主类在 JVM 内对 7 个内置渲染库做 dlopen/符号探测、对 MetalANGLE EGL 做初始化探测（eglGetDisplay/eglInitialize/eglQueryString/eglTerminate），并在 JVM 内用 nativeInputSelfTest 做 native→Java 输入回环自检（写入 fclce.bridge.InputSink）。**Swift 侧输入推送接口已导出（fclce_bridge_input_push / input_snapshot）但本轮未启用**：JLI 是同步调用、返回前 JavaVM 已 DestroyJavaVM，探针在 main 返回前先调 NativeBridge.nativeShutdown() 清空 C 侧状态，故按钮一律不提供，常驻 JVM 后（R2.3）再接通。**明确不做**：不创建游戏表面/GL 上下文、不绑定 UIView/CAMetalLayer、不注入游戏。R2.1 的内置 JRE JNI/JLI 自检链路保持不变；真机需侧载并开启 JIT/TX，模拟器/无 JIT 会失败；**全部未真机验证**。LWJGL 自带 libglfw/libopenal/libfreetype 等为 macOS 构建、iOS 不可加载（GLFW 窗口路径待后续）。start() 仍失败、status() 仍为 .notIntegrated、isGameRuntimeReady() 仍为 false，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -135,7 +148,7 @@ struct RuntimeSelfCheckView: View {
     /// 只在 reloadAll 刷新一次；只读统计 + 解析 JRE `release`，不 dlopen、不启动任何进程。
     private var embeddedRuntimeCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("内置运行时资产（R1：JRE + 渲染库已打进 IPA；R2.1：内置 JRE 已进入自检链路）", systemImage: "shippingbox")
+            Label("内置运行时资产（R1：JRE + 渲染库已打进 IPA；R2.1：内置 JRE 进入自检链路；R2.2：图形桥 JNI/EGL 探测接入）", systemImage: "shippingbox")
                 .font(.headline)
             if let report = embeddedRuntimeReport {
                 Text("\(report.bundledCount)/\(report.assets.count) 项完整 · 共 \(report.totalFiles) 个文件 / \(EmbeddedRuntimeAssetStatus.formattedBytes(report.totalBytes))")
@@ -170,7 +183,7 @@ struct RuntimeSelfCheckView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），但游戏启动/图形/输入桥未接通，本版仍不能进游戏。")
+            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（未真机验证），但游戏启动、表面/GL 上下文与输入注入未接通，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -206,12 +219,12 @@ struct RuntimeSelfCheckView: View {
                     runJniBytecodeSelfCheck(javaMajor: selectedJavaMajor)
                 }
                 .buttonStyle(.bordered)
-                .disabled(jliRunning || jniRunning)
+                .disabled(jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
                 Button("JLI 最小主类自检（fclce.Bootstrap）") {
                     runJliBootstrapSelfCheck()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(jliRunning || jniRunning)
+                .disabled(jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
             }
 
             if jliRunning {
@@ -225,7 +238,15 @@ struct RuntimeSelfCheckView: View {
             if jniRunning {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("JNI 自检运行中（单进程仅支持一个 JVM，运行期间两链路互斥）")
+                    Text("JNI 自检运行中（单进程仅支持一个 JVM，运行期间 probe / JNI / JLI / 图形桥四按钮互斥）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if graphicsBridgeJliRunning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("图形桥 JLI 自检运行中（共享单 JVM 门闩，probe / JNI / JLI / 图形桥四按钮互斥）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -249,7 +270,115 @@ struct RuntimeSelfCheckView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("内置 JRE 已接入自检链路；真机需侧载并开启 JIT/TX 才可能运行；模拟器与无 JIT 环境会失败；未真机验证，本版仍不能进游戏")
+            Text("内置 JRE 已接入自检链路（R2.1），R2.2 起同链路新增图形桥自检（fclce.bridge.GraphicsBridgeProbe）；真机需侧载并开启 JIT/TX 才可能运行；模拟器与无 JIT 环境会失败；未真机验证，本版仍不能进游戏")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: - v0.3.6 R2.2 图形桥自检（JNI 桥 / 7 库 dlopen / MetalANGLE EGL 初始化探测 / JVM 内输入回环）
+
+    /// 图形桥自检卡片（两段 + 说明）：
+    /// a) 本进程 dlopen 探测 7 个内置渲染库（只 dlsym 统计符号，不调用 EGL/GL、不建表面）；
+    /// b) 在 JVM 内运行 `fclce.bridge.GraphicsBridgeProbe`（第一方 JNI 桥：EGL 初始化探测 +
+    ///    JVM 内 native→Java 输入回环自检 nativeInputSelfTest）；
+    /// c) **不提供 Swift 侧推送按钮**：JLI 同步返回前 JavaVM 已 DestroyJavaVM（探针 main 返回前调
+    ///    `NativeBridge.nativeShutdown()` 清空 C 侧状态），`fclce_bridge_input_push`/`input_snapshot`
+    ///    保留为 R2.3 常驻 JVM 的契约；此处用固定说明文本如实交代。
+    /// 所有失败如实展示，绝不显示为成功；固定脚注声明未真机验证、不能进游戏。
+    private var graphicsBridgeCard: some View {
+        let runtime = BundledJavaRuntimeCatalog.runtime(for: selectedJavaMajor)
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("图形桥自检（R2.2：LWJGL / GL4ES / MetalANGLE）", systemImage: "square.stack.3d.up")
+                .font(.headline)
+            Text("第一方 JNI 桥：Runtime/bridge/libfclcebridge.dylib（API v1）· 内置 JRE：\(runtime.displayName) · 探针主类：fclce.bridge.GraphicsBridgeProbe")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Button("探测内置图形库（本进程 dlopen）") {
+                runGraphicsBridgeProbe()
+            }
+            .buttonStyle(.bordered)
+            .disabled(graphicsBridgeProbeRunning || jliRunning || jniRunning || graphicsBridgeJliRunning)
+
+            if graphicsBridgeProbeRunning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("图形库探测运行中（dlopen → dlsym 统计符号 → dlclose；不创建表面/GL 上下文）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let report = graphicsBridgeReport {
+                Text(report.summary())
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                ForEach(report.detailLines(), id: \.self) { line in
+                    Text(line)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("尚未探测：点击上方按钮对 Runtime/renderers 下 7 个库做 dlopen/dlsym，并判定 LWJGL natives 的 Mach-O 平台标记。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
+            Button("在 JVM 内运行图形桥自检（JNI → GL4ES/MetalANGLE EGL）") {
+                runGraphicsBridgeJliSelfCheck()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(graphicsBridgeJliRunning || jliRunning || jniRunning || graphicsBridgeProbeRunning)
+
+            if graphicsBridgeJliRunning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("图形桥 JLI 自检运行中（fclce.bridge.GraphicsBridgeProbe；与 JNI/JLI 自检共享单 JVM 门闩）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let result = graphicsBridgeJliResult {
+                Text("图形桥自检结论：\(result.outcome.rawValue) · 模式：\(result.mode.rawValue) · 返回码：\(result.returnCode.map { "\($0)" } ?? "无")")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(result.outcome == .succeeded ? Color.green : Color.orange)
+                Text(result.summary())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let error = result.error {
+                    Text("失败原因：\(error.reason)")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if !result.rawOutput.isEmpty {
+                    Text("原始输出（截断 1200 字）：\(String(result.rawOutput.prefix(1200)))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("尚未在 JVM 内运行图形桥自检")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
+            Text("Swift 侧输入推送仅在 JVM 存活期间可用；本轮 JLI 自检返回前 JavaVM 已 DestroyJavaVM（OpenJDK launcher），故本版不提供 Swift 推送按钮；JVM 内 native→Java 输入回环自检已由探针的 nativeInputSelfTest 验证；常驻 JVM 后（R2.3）再接通 Swift 侧推送（未真机验证，本版仍不能进游戏）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Text(jniBridgeStatusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Text("未真机验证；JVM 内仅完成库加载/符号探测、MetalANGLE EGL 初始化探测与 JVM 内 native→Java 输入回环自检；Swift 侧推送接口（C 侧 fclce_bridge_input_push / input_snapshot）保留未启用；未创建游戏表面/GL 上下文、未绑定 UIView/CAMetalLayer、未注入游戏；LWJGL 自带 libglfw 为 macOS 构建，iOS 不可加载；本版仍不能进游戏")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -327,7 +456,7 @@ struct RuntimeSelfCheckView: View {
             Text("输入转发：\(inputForwardingContract.injectionStatus) · native 符号：\(inputForwardingContract.requiredNativeInputSymbols.joined(separator: ", "))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏。")
+            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1）；R2.2 图形桥只做库加载/符号探测与 EGL 初始化探测（未真机验证），未创建表面/GL 上下文、未注入游戏；游戏启动与输入注入仍未接通，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -457,7 +586,7 @@ struct RuntimeSelfCheckView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             }
-            Text("历史 M3 前置清单保留为参考：R1 起 4 套 JRE（8/17/21/25）已随 IPA 内置、实际清点见上方「内置运行时资产」卡片；R2.1 起内置 JRE 进入 JNI/JLI 自检链路（见上方「内置 JRE 启动自检」卡片）；游戏启动/图形/输入桥未接通，本版仍不能进游戏、未真机验证。")
+            Text("历史 M3 前置清单保留为参考：R1 起 4 套 JRE（8/17/21/25）已随 IPA 内置、实际清点见上方「内置运行时资产」卡片；R2.1 起内置 JRE 进入 JNI/JLI 自检链路，R2.2 起图形桥进入 JNI 探测/EGL 初始化自检与输入回环（见上方「内置 JRE 启动自检」「图形桥自检」卡片）；游戏启动、表面/GL 上下文与输入注入未接通，本版仍不能进游戏、未真机验证。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
             Text("Half-JIT 资产的官方 SHA-256 未探明，清单留空，禁止臆造或静默通过校验。本页仅展示清单与路径规划，不提供「一键下载并运行」入口。")
@@ -483,7 +612,7 @@ struct RuntimeSelfCheckView: View {
                     runJniBytecodeSelfCheck()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(jliRunning || jniRunning)
+                .disabled(jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
             }
 
             Group {
@@ -527,7 +656,7 @@ struct RuntimeSelfCheckView: View {
                 }
             }
 
-            Text("诚实边界：内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），但游戏启动/图形/输入桥未接通，本版仍不能进游戏，不提供「一键运行游戏」按钮。")
+            Text("诚实边界：内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（同样未真机验证），但游戏启动、表面/GL 上下文与输入注入未接通，本版仍不能进游戏，不提供「一键运行游戏」按钮。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -543,7 +672,7 @@ struct RuntimeSelfCheckView: View {
             m5SampleSection
             Divider()
             m5SandboxScanSection
-            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，且未真机验证，本版仍不能进游戏。")
+            Text("内置 JRE 已进入 JNI/JLI 自检链路（R2.1），R2.2 图形桥接入 JNI 探测/EGL 自检/JVM 内输入回环自检（未真机验证），但表面/GL 上下文与游戏输入注入未接通，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -627,7 +756,7 @@ struct RuntimeSelfCheckView: View {
                         }
                     }
                 }
-                Text("只读扫描：不下载、不校验 SHA-1、不启动游戏；真实启动仍需接通游戏启动/图形/输入桥（V9/V11；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），JRE/渲染库已随包内置）。扫描成功也不代表真机已验证（M5 链路仍标记为代码链路已实现、待真机验证）。")
+                Text("只读扫描：不下载、不校验 SHA-1、不启动游戏；真实启动仍需接通游戏启动与表面/GL 上下文、输入注入（V9/V11；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），R2.2 图形桥仅接入库加载/符号探测与 EGL 初始化探测，JRE/渲染库已随包内置）。扫描成功也不代表真机已验证（M5 链路仍标记为代码链路已实现、待真机验证）。")
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else {
@@ -813,9 +942,9 @@ struct RuntimeSelfCheckView: View {
     }
 
     /// 真实 JNI 字节码自检（R2.1 起走内置 JRE 的部署计划；须真机验证，异步执行不阻塞主线程）。
-    /// 运行期间置 `jniRunning`，与 JLI 自检按钮互斥；回调在主队列复位并写回结果。
+    /// 运行期间置 `jniRunning`，与 JLI / 图形桥 JLI 自检及图形库 probe 互斥；回调在主队列复位并写回结果。
     private func runJniBytecodeSelfCheck(javaMajor: BundledJavaMajor = .default) {
-        guard !jniRunning, !jliRunning else { return }
+        guard !jniRunning, !jliRunning, !graphicsBridgeJliRunning, !graphicsBridgeProbeRunning else { return }
         jniRunning = true
         let request = RuntimeBridge.shared.defaultJniSelfCheckRequest(javaMajor: javaMajor)
         RuntimeBridge.shared.runJniSelfCheck(request: request) { result in
@@ -829,13 +958,54 @@ struct RuntimeSelfCheckView: View {
 
     /// JLI 最小主类自检（JLI_Launch → fclce.Bootstrap）；运行中禁用按钮，结果如实展示失败原因。
     private func runJliBootstrapSelfCheck() {
-        guard !jliRunning, !jniRunning else { return }
+        guard !jliRunning, !jniRunning, !graphicsBridgeJliRunning, !graphicsBridgeProbeRunning else { return }
         jliRunning = true
         jliResult = nil
         RuntimeBridge.shared.runJliBootstrapSelfCheck(javaMajor: selectedJavaMajor) { result in
             self.jliRunning = false
             self.jliResult = result
         }
+    }
+
+    /// 图形库静态探测（dlopen/dlsym/dlclose）：在后台队列执行，回主队列写 @State。
+    private func runGraphicsBridgeProbe() {
+        guard !graphicsBridgeProbeRunning, !graphicsBridgeJliRunning, !jliRunning, !jniRunning else { return }
+        graphicsBridgeProbeRunning = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            // 注意：probeGraphicsBridge() 会 dlopen 第三方库，必须在后台队列调用。
+            let report = RuntimeBridge.shared.probeGraphicsBridge()
+            DispatchQueue.main.async {
+                self.graphicsBridgeReport = report
+                self.graphicsBridgeProbeRunning = false
+                Logging.structured("图形桥静态探测完成（dlopen/dlsym，未创建表面/上下文）", fields: [
+                    "primaryChainLoadable": "\(report.primaryChainLoadable)",
+                    "libraries": "\(report.libraries.count)",
+                    "lwjglNatives": "\(report.lwjglNatives.count)"
+                ])
+            }
+        }
+    }
+
+    /// JVM 内图形桥自检（JLI_Launch → fclce.bridge.GraphicsBridgeProbe）：
+    /// 与 JNI / JLI 自检共享单 JVM 门闩，结果在主队列回写，失败如实展示。
+    private func runGraphicsBridgeJliSelfCheck() {
+        guard !graphicsBridgeJliRunning, !jliRunning, !jniRunning, !graphicsBridgeProbeRunning else { return }
+        graphicsBridgeJliRunning = true
+        graphicsBridgeJliResult = nil
+        RuntimeBridge.shared.runGraphicsBridgeSelfCheck(javaMajor: selectedJavaMajor) { result in
+            // JliLauncher 的 completion 恒在主队列触发，此处可直接写 @State。
+            self.graphicsBridgeJliRunning = false
+            self.graphicsBridgeJliResult = result
+            // JLI 返回前 JVM 已销毁（探针 main 返回前调 nativeShutdown），故此处刷新应显示「就绪=否」。
+            self.refreshJniBridgeStatus()
+        }
+    }
+
+    /// 轻量探测第一方 JNI 桥（stat + dlopen/dlsym，不创建 JVM、不建表面），只刷新状态文本。
+    /// 不提供 Swift 侧推送入口：JLI 自检返回前 JVM 已 DestroyJavaVM，本版 Swift 推送不可达。
+    private func refreshJniBridgeStatus() {
+        let status = JniBridge.shared.probe(runtimeRoot: BundledJavaRuntimeCatalog.runtimeBaseURL())
+        jniBridgeStatusText = status.displayText
     }
 
     /// M4 输入转发契约映射测试（仅契约映射，不调用任何 native 注入接口）。

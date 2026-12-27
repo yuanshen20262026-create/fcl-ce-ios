@@ -1,13 +1,22 @@
 # 第三方声明（THIRD_PARTY_NOTICES）
 
-## 当前版本（v0.3.5 R2.1，2026-12-26）
+## 当前版本（v0.3.6 R2.2，2026-12-27）
 
 **v0.3.4 R1 起，IPA 内已随包内置 12 项第三方运行时资产（4 套 JRE + 3 套 LWJGL + 5 类渲染库）。** 二进制不在仓库中，由 CI 按固定 URL + 固定 SHA-256 下载、校验、解压后注入 `FCL-CE.app/Runtime/`；逐项清单、落点、校验值与 CI 校验项见 **`docs/RUNTIME_ASSETS.md`**（随包落盘副本：`Runtime/licenses/RUNTIME_ASSETS.md`）。
 
 - 随包落点：`Runtime/java_runtimes/java-{8,17,21,25}-openjdk/`（OpenJDK 派生 JRE，含 `libjvm.dylib` 与 `libjli.dylib`）、`Runtime/lwjgl/{3.3.3,3.3.6,3.4.1}/`（`lwjgl-<ver>.jar` + `natives/*.dylib`）、`Runtime/renderers/`（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virglrenderer）、`Runtime/licenses/`、`Runtime/runtime-manifest.json`。解压后合计约 500MB 量级。
-- **R2.1（v0.3.5）起内置 JRE 进入自检链路**：仅用户主动触发的自检代码路径会 `dlopen` 内置 `libjli.dylib` / `libjvm.dylib`（`JLI_Launch` → `fclce.Bootstrap` 与 JNI 字节码自检，均为代码路径、**未真机验证**）；**游戏启动、图形转译桥、输入注入桥仍未接通**，`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 仍恒 `false`，图形库（GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virgl）与 LWJGL 仍未被 `dlopen`。**本版仍不能进游戏、未在任何真机验证。**
-- `Runtime/Vendor/**` 仍只有五类组件的规范骨架（`README.md` / `VERSION` / `NOTICE`），**仓库内不含任何第三方二进制或源码**；实际二进制由 CI 注入到 `Runtime/`，不入库。R2.1 随包新增的 `Resources/JliSelfCheck/fclce/Bootstrap.class` 与源码 `Tools/jli-selfcheck/Bootstrap.java`（不进 app 包）为本项目原创 Java 8 自检主类（非第三方组件）。
+- **R2.1（v0.3.5）起内置 JRE 进入自检链路**：仅用户主动触发的自检代码路径会 `dlopen` 内置 `libjli.dylib` / `libjvm.dylib`（`JLI_Launch` → `fclce.Bootstrap` 与 JNI 字节码自检，均为代码路径、**未真机验证**）。
+- **R2.2（v0.3.6）起图形桥进入「第一方 JNI 桥 + 库加载/符号解析 + MetalANGLE EGL 初始化探测 + JVM 内 native→Java 输入回环自检」**：新增**本项目原创**的 `Runtime/bridge/libfclcebridge.dylib`（源码 `Tools/graphics-bridge/{include,src}`，**不进 app 包**），在 JVM 内对 7 个渲染库做 `dlopen`/`dlsym`、对 MetalANGLE 做 EGL 初始化探测、并用 `nativeInputSelfTest` 在 JVM 内把事件回环进 Java `fclce.bridge.InputSink`（**Swift 侧推送接口 `fclce_bridge_input_push`/`input_snapshot` 已导出但本轮未启用**——JLI 同步返回前 JVM 已销毁，R2.3 常驻 JVM 后接通）（同样**未真机验证**）。**明确不创建游戏表面/GL 上下文、不绑定 UIView/CAMetalLayer（按原文拼写为 CAMetalLayer）、不注入游戏、不启动游戏**；`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`RuntimeCapability.isGameRuntimeReady()` 仍恒 `false`，**游戏启动、图形表面与转译渲染、输入注入仍未接通，本版仍不能进游戏、未在任何真机验证**。LWJGL 自带 `libglfw` 等为 macOS 构建、iOS 不可加载。
+- `Runtime/Vendor/**` 仍只有五类组件的规范骨架（`README.md` / `VERSION` / `NOTICE`），**仓库内不含任何第三方二进制或源码**；实际二进制由 CI 注入到 `Runtime/`，不入库。R2.1 随包新增的 `Resources/JliSelfCheck/fclce/Bootstrap.class` 与源码 `Tools/jli-selfcheck/Bootstrap.java`（不进 app 包）、R2.2 随包新增的 `Resources/JliSelfCheck/fclce/bridge/*.class` 与源码 `Tools/graphics-bridge/java/**`、以及 `Runtime/bridge/libfclcebridge.dylib`（由 `Tools/graphics-bridge/src/*.m` 在 CI 编译）**均为本项目原创（第一方），非第三方组件**，不计入 12 项第三方资产登记表。
 - 使用的 Foundation / SwiftUI / Combine / UIKit / QuartzCore / CryptoKit / Metal / Network / SceneKit / Compression / AuthenticationServices / os.log 均为 Apple 系统框架，随 SDK 提供，不属于需要在此列举的第三方分发组件。
+
+### 构建期使用的 OpenJDK JNI 头文件（**不进 IPA**，v0.3.6 R2.2 新增）
+
+| 组件名 | 版本 / 来源 | 许可证（SPDX） | 用途 | 仓库位置 | 是否进 IPA | 边界 |
+|---|---|---|---|---|---|---|
+| OpenJDK JNI 头文件 `jni.h`、`jni_md.h`（macOS/iOS 变体） | `openjdk/jdk8u`（分支 master，2026-12-27 拉取）：`jdk/src/share/javavm/export/jni.h`、`jdk/src/macosx/javavm/export/jni_md.h`；版权头 `Copyright (c) 1996, 2013, Oracle and/or its affiliates.` 原样保留、**未修改** | `GPL-2.0-only WITH Classpath-exception-2.0` | 仅**编译期**：CI 用 `xcrun --sdk iphoneos clang -ITools/graphics-bridge/include` 编译 `Tools/graphics-bridge/src/*.m`（第一方 JNI 桥）时引用 | `Tools/graphics-bridge/include/`（附 `PROVENANCE.md` 记录来源 / 许可 / 仅编译期使用） | **不进**（`Tools/` 不被 `project.yml` 任何 target 引用，`Resources/` 之外的源码不入 app 包） | 许可全文已随 `docs/runtime-assets/GPLv2-OpenJDK.txt` + `ASSEMBLY_EXCEPTION.txt` 收录（打包时落 `Runtime/licenses/`）；本项目不重新许可、不修改上游文件 |
+
+> 说明：这两个头文件是**构建期文本依赖**，不构成 IPA 内的新二进制；12 项第三方二进制资产清单与 SHA-256 自 R1 起未变。若后续改为随包分发任何编译自 OpenJDK 代码的二进制，须按 GPLv2 义务重新评估。
 
 ### v0.3.4 R1 内置第三方资产登记（12 项）
 
@@ -54,6 +63,8 @@
 下表登记预期/实测合规口径。**任何第三方运行时组件在进入 `Runtime/Vendor/**` 前必须逐项登记并补齐四件套，否则不得合入或分发。**「§3 源码等价访问 / ≥3 年书面要约」列在引入二进制前必须落实为可核验的交付物。
 
 > v0.3.4 R1 状态更新：JRE / GL4ES / MetalANGLE / MoltenVK / LWJGL **已随 IPA 内置**（由 CI 按固定 SHA-256 注入 `Runtime/`，不在 `Runtime/Vendor/**`）；OpenAL Soft 随 LWJGL natives 的 `libopenal.dylib` 一并内置；freetype / libffi 在 JRE 内一并内置；Lucida 字体**已在 CI 强制剔除**；SDL 仍未引入。**所有「已内置」组件的版本基线、逐文件许可与 §3 义务均未全部落实，仍是待办。**
+>
+> v0.3.6 R2.2 状态更新：**未新增任何第三方二进制**；新增的是本项目原创的第一方 JNI 桥（`Runtime/bridge/libfclcebridge.dylib`）与构建期 OpenJDK JNI 头文件（见上文条目，不进 IPA）。R2.2 只让图形库/ LWJGL natives 在**用户触发的 JVM 自检内**被 `dlopen`/`dlsym`（外加 MetalANGLE EGL 初始化探测），**不创建表面/GL 上下文、不注入游戏、不启动游戏**，因此上表各「已内置」项的登记状态、法务风险与待办**均不改变**。另据实测：LWJGL 自带 `libglfw.dylib` / `libglfw_async.dylib` / `libopenal.dylib` / `libfreetype.dylib` / `libspirv-cross.dylib`（及 3.3.3/3.3.6 的 `libshaderc.dylib`）为 **macOS 构建（platform=macos），iOS 不可加载**，GLFW 窗口路径仍待后续（iOS 版 GLFW 或自研窗口桥）。
 
 | 组件名 | 版本 / commit | 许可证（SPDX，实测 / 预期） | 源码地址 | 修改点 | 目录 | §3 源码等价访问 / ≥3 年书面要约 | 状态 |
 |---|---|---|---|---|---|---|---|

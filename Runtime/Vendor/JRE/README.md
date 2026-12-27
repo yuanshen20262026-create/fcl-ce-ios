@@ -6,7 +6,9 @@ arm64 / arm64e 开源 Java 运行时（OpenJDK 派生），用于承载 Minecraf
 >
 > 历史约束说明：`docs/legal-openjdk-review.md` §2.6.1 曾给出「禁止把 JRE 二进制合入 IPA」的结论、产品约束曾是「不随包塞 44MB JRE，JRE 由用户在真机侧载环境按需独立下载」。**2026-12-26 用户明确选择「JRE 与渲染器全部内置」，覆盖了该 Gate 1.5 约束**，因此上述历史约束不再作为当前执行口径（保留为语境记录）。**但这不是合规放行**：GPL-2.0-only 与 GPL-3.0 的兼容风险、GPLv2 §1/§2/§3 义务均未消除（见下文合规要点）。
 >
-> **功能侧仍不可用**：v0.3.5 R2.1 起内置 JRE 已进入 JNI/JLI 自检代码路径（`JliLauncher` 会 `dlopen` 包内 `libjli.dylib` 并 `JLI_Launch` 最小主类 `fclce.Bootstrap`；`JvmLauncher` 使用内置部署计划），但**未真机验证**（真机需侧载并开启 JIT/TX，模拟器/无 JIT 会失败）；游戏启动、图形转译桥、输入注入桥均未接通，本版**仍不能进游戏**。
+> **功能侧仍不可用**：v0.3.5 R2.1 起内置 JRE 已进入 JNI/JLI 自检代码路径（`JliLauncher` 会 `dlopen` 包内 `libjli.dylib` 并 `JLI_Launch` 最小主类 `fclce.Bootstrap`；`JvmLauncher` 使用内置部署计划），但**未真机验证**（真机需侧载并开启 JIT/TX，模拟器/无 JIT 会失败）；**v0.3.6 R2.2 起同一 `JLI_Launch` 链路新增图形桥模式（主类 `fclce.bridge.GraphicsBridgeProbe` → 只读 `dlopen` 内置 7 个图形库并做 `eglInitialize` 探测 + JVM 内 `nativeInputSelfTest` 输入回环自检；Swift 侧推送接口已导出但本轮未启用（JLI 返回前 JVM 已销毁），未真机验证）**；游戏启动、游戏表面/GL 上下文、图形转译到可渲染、输入注入到游戏均未接通，本版**仍不能进游戏**。
+>
+> **R2.2 提示**：内置 LWJGL natives 中 `libglfw*` / `libopenal` / `libfreetype` / `libspirv-cross`（以及 3.3.3/3.3.6 的 `libshaderc`）为 **macOS 构建，iOS 不可加载**（由 `GraphicsBridge.swift` 读 Mach-O `LC_BUILD_VERSION` 判定并在自检页明示），因此内置资产不等于「可在 iOS 上运行的 GLFW/音频链路」。详见 `docs/RUNTIME_ASSETS.md` §2.4。
 
 ## 引入时必办清单
 

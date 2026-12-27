@@ -12,9 +12,9 @@ enum IntegrationStatus: String, Equatable {
     var displayText: String {
         switch self {
         case .notIntegrated:
-            return "未集成（R1 原生库已随包内置，桥接未接通）"
+            return "未集成（R1 原生库已随包内置；R2.2 图形桥已接入 dlopen/符号探测与 MetalANGLE EGL 初始化探测（未真机验证），但表面/GL 上下文与输入注入未接通）"
         case .codeReadyUnverified:
-            return "代码链路已实现，须真机验证（R1 原生库已内置，桥接未接通）"
+            return "代码链路已实现，须真机验证（R1 原生库已内置；R2.2 图形桥探测已接入，未创建表面/GL 上下文、未注入游戏，未真机验证）"
         case .verifiedOnDevice:
             return "真机已验证"
         }
@@ -45,9 +45,9 @@ struct DisplayBindingContract: Equatable {
     var requiredNativeSymbolNames: [String]
     var integrationStatus: IntegrationStatus = .notIntegrated
 
-    /// 诚实说明：明确仅契约声明、未绑定 LWJGL、未接通图形桥（原生库已随 R1 内置但未 dlopen）。
+    /// 诚实说明：明确仅契约声明、未绑定 LWJGL 窗口与 UIView/CAMetalLayer、未创建游戏表面/GL 上下文、未注入游戏。
     func honestNote() -> String {
-        return "仅契约声明：未绑定 LWJGL / 未 dlopen 任何第三方图形库 / 图形桥与输入桥均未接通（R1 仅完成原生库随包内置；内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证），但游戏启动/图形/输入桥未接通）；本版仍不能进游戏"
+        return "仅契约声明：未绑定 LWJGL 窗口 / 未绑定 UIView 与 CAMetalLayer / 未创建游戏表面与 GL 上下文；R2.2 已接入第一方 JNI 桥的 7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测与 JVM 内 native→Java 输入回环自检（均在 JVM 内执行、未真机验证），但图形表面与输入注入仍未接通（内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证））；本版仍不能进游戏"
     }
 
     /// 人类可读摘要。
@@ -155,9 +155,9 @@ struct DisplayInputForwardingContract: Equatable {
         }
     }
 
-    /// 诚实说明：明确未注入游戏、未调用 native 注入接口。
+    /// 诚实说明：明确未注入游戏、未调用 native 注入接口（R2.2 的输入回环只在 JVM 内 native→Java，不进游戏；Swift 侧推送本轮未启用）。
     func honestNote() -> String {
-        return "仅契约映射，injectionEnabled=false；未调用任何 native 注入接口、未注入游戏"
+        return "仅契约映射，injectionEnabled=false；未调用任何 native 注入接口、未注入游戏（R2.2 的 JVM 内 native→Java 输入回环自检仅写 Java 侧 InputSink，未真机验证，本版仍不能进游戏）"
     }
 }
 

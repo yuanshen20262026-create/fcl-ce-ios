@@ -55,7 +55,7 @@ enum RendererCompatRules {
     static let fallbackRules: [RendererCompatRule] = [
         RendererCompatRule(
             renderer: "automatic",
-            note: "由策略层按设备档位与模组列表自动选择；渲染库已随包内置（R1），但图形转译桥未接通、未集成，需真机验证。",
+            note: "由策略层按设备档位与模组列表自动选择；渲染库已随包内置（R1），R2.2 仅接入库加载/符号探测与 EGL 初始化探测（未真机验证），图形转译桥未接通、未集成，需真机验证。",
             recommended: true,
             minIOS: "15.0",
             tags: ["default", "strategy"]
@@ -76,21 +76,21 @@ enum RendererCompatRules {
         ),
         RendererCompatRule(
             renderer: "gl4es",
-            note: "GL4ES 兼容层（策略层 RendererBackend 标识；原生库已随包内置（R1），转译桥未接通）。",
+            note: "GL4ES 兼容层（策略层 RendererBackend 标识；原生库已随包内置（R1），R2.2 已接入符号探测、未真机验证；转译桥未接通）。",
             recommended: false,
             minIOS: "15.0",
             tags: ["compat"]
         ),
         RendererCompatRule(
             renderer: "moltenVK",
-            note: "MoltenVK 转译后端（策略层 RendererBackend 标识；Khronos 已弃用、社区维护；原生库已随包内置（R1），转译桥未接通）。",
+            note: "MoltenVK 转译后端（策略层 RendererBackend 标识；Khronos 已弃用、社区维护；原生库已随包内置（R1），R2.2 已接入符号探测、未真机验证；转译桥未接通）。",
             recommended: false,
             minIOS: "15.0",
             tags: ["vulkan"]
         ),
         RendererCompatRule(
             renderer: "zink",
-            note: "Zink 实验后端（策略层 RendererBackend 标识；Mesa 原生库已随包内置（R1），转译桥未接通，需真机验证）。",
+            note: "Zink 实验后端（策略层 RendererBackend 标识；Mesa 原生库已随包内置（R1），R2.2 已接入符号探测、未真机验证；转译桥未接通，需真机验证）。",
             recommended: false,
             minIOS: "15.0",
             tags: ["experimental"]

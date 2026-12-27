@@ -557,7 +557,7 @@ final class JvmLauncher {
         builder.trace.append(JniLaunchTraceStep(stage: "JVM 参数数量", succeeded: true, detail: "\(arguments.count) 条（仅计数，未传入 JNI_CreateJavaVM）"))
         builder.trace.append(JniLaunchTraceStep(stage: "动态符号解析", succeeded: false, detail: "静态探测不执行 dlopen/dlsym"))
         return builder.fail(.deviceVerificationRequired(
-            "JRE 已随包内置（R1），JLI 最小启动链路已实现（R2.1）、未真机验证；游戏启动/图形桥/输入桥未接通，本版仍不能进游戏；须真机侧载后执行「JNI 字节码自检」与「JLI 最小主类自检」验证 GetVersion、JNI_CreateJavaVM、JLI_Launch 与最小 Java 字节码。"
+            "JRE 已随包内置（R1），JLI 最小启动链路已实现（R2.1）、R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（均未真机验证）；游戏启动、表面/GL 上下文与输入注入仍未接通，本版仍不能进游戏；须真机侧载后执行「JNI 字节码自检」「JLI 最小主类自检」与「图形桥自检」验证 GetVersion、JNI_CreateJavaVM、JLI_Launch、7 库 dlopen 与 EGL 初始化。"
         ))
     }
 

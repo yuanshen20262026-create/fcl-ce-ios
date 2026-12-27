@@ -44,10 +44,11 @@ targets:
       # 若按普通资源平铺会产生同名产物冲突；这里用 folder 引用整体拷入，保留子目录结构。
       - path: Resources/Localizations
         type: folder
-      # v0.3.5 R2.1：JLI 最小主类自检（fclce/Bootstrap.class）以 folder 引用整体拷入
-      # FCL-CE.app/JliSelfCheck/（保留 fclce/ 子目录），供 JliLauncher 的 -cp 使用。
-      # 该目录下只保留编译产物 fclce/Bootstrap.class；源码在 Tools/jli-selfcheck/Bootstrap.java
-      #（Tools/ 不被任何 target 引用，不会进 .app 包）。
+      # v0.3.5 R2.1 + v0.3.6 R2.2：JLI 自检主类（fclce/Bootstrap.class）与图形桥自检类
+      # （fclce/bridge/{NativeBridge,InputSink,GraphicsBridgeProbe}.class）以 folder 引用整体拷入
+      # FCL-CE.app/JliSelfCheck/（保留 fclce/ 与 fclce/bridge/ 子目录），供 JliLauncher 的 -cp 使用。
+      # 该目录下只保留编译产物（Java 8 字节码，major 52）；源码在 Tools/jli-selfcheck/ 与
+      # Tools/graphics-bridge/java/（Tools/ 不被任何 target 引用，不会进 .app 包）。
       - path: Resources/JliSelfCheck
         type: folder
     entitlements:
@@ -71,6 +72,14 @@ targets:
           CODE_SIGNING_ALLOWED: "YES"
           ENABLE_BITCODE: "NO"
           IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+          # v0.3.6 R2.2：App 主二进制必须带 LC_RPATH @executable_path/Runtime/renderers。
+          # 原因：gl4es 依赖 @rpath/libEGL.framework/libEGL 与 @rpath/libGLESv2.framework/libGLESv2，
+          # OSMesa 依赖 @rpath/libglapi.0.dylib 与 @loader_path/libMoltenVK.dylib，而这些库自带的
+          # LC_RPATH 只有 @executable_path/Frameworks 与 @loader_path/Frameworks，而 IPA 里库在
+          # FCL-CE.app/Runtime/renderers/；不得用 install_name_tool 改第三方库，故在主二进制补 rpath。
+          OTHER_LDFLAGS:
+            - "$(inherited)"
+            - "-Wl,-rpath,@executable_path/Runtime/renderers"
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: com.fclce.ios
           INFOPLIST_FILE: App/Info.plist
@@ -85,6 +94,9 @@ targets:
           ENABLE_BITCODE: "NO"
           IPHONEOS_DEPLOYMENT_TARGET: "15.0"
           SWIFT_OPTIMIZATION_LEVEL: "-O"
+          OTHER_LDFLAGS:
+            - "$(inherited)"
+            - "-Wl,-rpath,@executable_path/Runtime/renderers"
 
 schemes:
   FCL-CE:

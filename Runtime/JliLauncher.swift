@@ -14,7 +14,8 @@ enum JliLaunchError: LocalizedError, Equatable {
     case alreadyLaunched
     /// 参数 / 自检 class 文件缺失等前置校验失败。
     case invalidArguments(String)
-    /// JLI_Launch 已返回但退出码非 0，或返回 0 但输出未匹配 `FCLCE_BOOTSTRAP_OK`。
+    /// JLI_Launch 已返回但退出码非 0，或返回 0 但输出未匹配预期自检标记
+    ///（bootstrap=`FCLCE_BOOTSTRAP_OK` / 图形桥=`FCLCE_GRAPHICS_BRIDGE_OK`）。
     case launchReturned(Int)
     /// 超过等待时限仍未返回（JLI_Launch 同步阻塞，无法强行取消）。
     case timeout
@@ -33,7 +34,7 @@ enum JliLaunchError: LocalizedError, Equatable {
         case .invalidArguments(let detail):
             return "JLI 自检参数或自检主类校验失败：\(detail)；未真机验证，本版仍不能进游戏"
         case .launchReturned(let code):
-            return "JLI_Launch 已返回但自检未通过（退出码 \(code) 或输出未匹配 FCLCE_BOOTSTRAP_OK）；模拟器 / 无 JIT 环境会失败，真机需侧载并开启 JIT/TX；未真机验证，本版仍不能进游戏"
+            return "JLI_Launch 已返回但自检未通过（退出码 \(code) 或输出未匹配预期自检标记（bootstrap=FCLCE_BOOTSTRAP_OK / 图形桥=FCLCE_GRAPHICS_BRIDGE_OK））；模拟器 / 无 JIT 环境会失败，真机需侧载并开启 JIT/TX；未真机验证，本版仍不能进游戏"
         case .timeout:
             return "等待 JLI_Launch 返回超时（同步调用无法强行取消）；可能卡在沙盒加载或 JIT 初始化；未真机验证，本版仍不能进游戏"
         }
@@ -120,6 +121,14 @@ enum JliSelfCheckOutcome: String, Equatable {
     case failed
 }
 
+/// JLI 自检模式（v0.3.6 R2.2）：同一套 14 参数 `JLI_Launch` 链路，只换主类、标记与附加参数。
+enum JliLaunchMode: String, Equatable {
+    /// 内置 JRE 最小主类自检（`fclce.Bootstrap` → 标记 `FCLCE_BOOTSTRAP_OK`）。
+    case bootstrap
+    /// 图形桥自检（`fclce.bridge.GraphicsBridgeProbe` → 标记 `FCLCE_GRAPHICS_BRIDGE_OK`）。
+    case graphicsBridge
+}
+
 /// 一次 JLI 最小主类自检结果（值语义）。
 struct JliSelfCheckResult: Equatable {
     var outcome: JliSelfCheckOutcome
@@ -132,13 +141,16 @@ struct JliSelfCheckResult: Equatable {
     var returnCode: Int?
     var error: JliLaunchError?
     var timestamp: Date
+    /// 自检模式（放最后且带默认值，保持既有 memberwise 调用兼容）。
+    var mode: JliLaunchMode = .bootstrap
 
     /// 失败构造快捷方法。
     static func failure(
         javaMajor: BundledJavaMajor,
         error: JliLaunchError,
         returnCode: Int? = nil,
-        rawOutput: String = ""
+        rawOutput: String = "",
+        mode: JliLaunchMode = .bootstrap
     ) -> JliSelfCheckResult {
         return JliSelfCheckResult(
             outcome: .failed,
@@ -149,7 +161,8 @@ struct JliSelfCheckResult: Equatable {
             rawOutput: String(rawOutput.prefix(2000)),
             returnCode: returnCode,
             error: error,
-            timestamp: Date()
+            timestamp: Date(),
+            mode: mode
         )
     }
 
@@ -157,6 +170,7 @@ struct JliSelfCheckResult: Equatable {
     func summary() -> String {
         var parts: [String] = [
             "结论=\(outcome.rawValue)",
+            "模式=\(mode.rawValue)",
             "Java=\(javaMajor.rawValue)"
         ]
         if let javaVersion = javaVersion, !javaVersion.isEmpty {
@@ -182,6 +196,7 @@ struct JliSelfCheckResult: Equatable {
     func logFields() -> [String: String] {
         var fields: [String: String] = [
             "outcome": outcome.rawValue,
+            "mode": mode.rawValue,
             "javaMajor": "\(javaMajor.rawValue)",
             "timestamp": ISO8601DateFormatter().string(from: timestamp)
         ]
@@ -194,11 +209,19 @@ struct JliSelfCheckResult: Equatable {
     }
 }
 
-/// JLI 最小启动链路启动器（v0.3.5 R2.1，纯 Swift + Darwin 系统 API）。
+/// JLI 最小启动链路启动器（v0.3.5 R2.1 起步，v0.3.6 R2.2 增加图形桥模式；纯 Swift + Darwin 系统 API）。
 /// 仅在用户在自检页显式触发时执行：dlopen 内置 libjli → 组装 argv → 重定向输出 →
-/// 恢复 SIG_DFL → `JLI_Launch` 启动最小主类 `fclce.Bootstrap` → 判定输出标记。
+/// 恢复 SIG_DFL → `JLI_Launch` 启动最小主类 → 判定输出标记。
+/// 两种模式共用同一执行体（`JliLaunchMode`）：
+/// - `.bootstrap`：主类 `fclce.Bootstrap`、标记 `FCLCE_BOOTSTRAP_OK`；
+/// - `.graphicsBridge`（R2.2）：主类 `fclce.bridge.GraphicsBridgeProbe`、标记 `FCLCE_GRAPHICS_BRIDGE_OK`，
+///   并追加 `--runtime-root=<Runtime 目录>` 供 Java 侧做 7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测
+///   与 JVM 内 native→Java 输入回环自检（**不创建表面/GL 上下文、不注入游戏、未真机验证**）。
+///   `JLI_Launch` 同步返回前 JVM 已 `DestroyJavaVM`（探针在 `main` 返回前调 `NativeBridge.nativeShutdown()`
+///   清空 C 侧状态），故 Swift 侧不提供输入推送（C 接口 `fclce_bridge_input_push`/`input_snapshot`
+///   保留为 R2.3 常驻 JVM 的契约）。
 /// 单进程仅允许真正调用一次 `JLI_Launch`（走进程级共享门闩 `JvmProcessGate`，与 JNI 链路互斥；失败后也不重置）；
-/// 不改变 `RuntimeBridge.start()` / `isGameRuntimeReady()` 语义。
+/// 不改变 `RuntimeBridge.start()` / `isGameRuntimeReady()` 语义；本版仍不能进游戏。
 final class JliLauncher {
     static let shared = JliLauncher()
 
@@ -210,7 +233,7 @@ final class JliLauncher {
         self.timeoutQueue = DispatchQueue(label: "com.fclce.ios.jli-launcher.timeout", qos: .utility)
     }
 
-    /// 异步执行 JLI 最小主类自检；完成回调恒在主队列触发。
+    /// 异步执行 JLI 最小主类自检（`fclce.Bootstrap`）；完成回调恒在主队列触发。
     /// - Parameters:
     ///   - major: 选择内置 JRE 主版本（默认 21）。
     ///   - timeoutSeconds: 等待 JLI_Launch 返回的时限（<=0 关闭超时）。超时只回传失败，不强行终止同步调用。
@@ -222,15 +245,66 @@ final class JliLauncher {
     ) {
         workQueue.async { [weak self] in
             guard let self = self else { return }
-            self.executeBootstrapSelfCheck(major: major, timeoutSeconds: timeoutSeconds, completion: completion)
+            self.execute(
+                mainClass: "fclce.Bootstrap",
+                marker: "FCLCE_BOOTSTRAP_OK",
+                mode: .bootstrap,
+                major: major,
+                timeoutSeconds: timeoutSeconds,
+                extraArguments: [],
+                completion: completion
+            )
+        }
+    }
+
+    /// 异步执行**图形桥自检**（v0.3.6 R2.2）：同一套 `JLI_Launch` 链路，主类换成
+    /// `fclce.bridge.GraphicsBridgeProbe`、标记换成 `FCLCE_GRAPHICS_BRIDGE_OK`，并通过
+    /// `--runtime-root=<Runtime 目录>` 把 IPA 内 `Runtime/` 交给 Java 侧做 7 库 dlopen/符号探测、
+    /// MetalANGLE EGL 初始化探测与 JVM 内 native→Java 输入回环自检（`nativeInputSelfTest`）。
+    /// Swift 侧推送接口保留未启用：本调用同步阻塞至 `JLI_Launch` 返回，返回前 JavaVM 已销毁。
+    /// 与 JNI/JLI 自检共享单 JVM 门闩 `JvmProcessGate`（单进程一次性、失败不重置）；未真机验证。
+    /// - Parameters:
+    ///   - major: 选择内置 JRE 主版本（默认 21）。
+    ///   - timeoutSeconds: 等待 JLI_Launch 返回的时限（<=0 关闭超时）。
+    ///   - completion: 主队列回调，结果如实反映失败原因，不兜底成成功。
+    func runGraphicsBridgeSelfCheck(
+        major: BundledJavaMajor = .default,
+        timeoutSeconds: Double = 30,
+        completion: @escaping (JliSelfCheckResult) -> Void
+    ) {
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            // `extractedRoot` = <bundle>/Runtime/java_runtimes/java-<major>-openjdk；
+            // 上跳两级得到 <bundle>/Runtime，即内置资产清单的根目录。
+            let plan = BundledJavaRuntimeCatalog.deploymentPlan(for: major)
+            let runtimeRoot = plan.extractedRoot
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .path
+            let extra = BundledJavaRuntimeCatalog.graphicsBridgeProgramArguments(runtimeRoot: runtimeRoot)
+            self.execute(
+                mainClass: "fclce.bridge.GraphicsBridgeProbe",
+                marker: "FCLCE_GRAPHICS_BRIDGE_OK",
+                mode: .graphicsBridge,
+                major: major,
+                timeoutSeconds: timeoutSeconds,
+                extraArguments: extra,
+                completion: completion
+            )
         }
     }
 
     // MARK: - 私有实现
 
-    private func executeBootstrapSelfCheck(
+    /// 两种模式共用的 JLI 执行体：前置校验 → 参数拼装 → dlopen(libjli) → `JLI_Launch` →
+    /// 输出捕获 → 判定 `returnCode == 0 && rawText.contains(marker)`。
+    private func execute(
+        mainClass: String,
+        marker: String,
+        mode: JliLaunchMode,
         major: BundledJavaMajor,
         timeoutSeconds: Double,
+        extraArguments: [String],
         completion: @escaping (JliSelfCheckResult) -> Void
     ) {
         let gate = JliCompletionGate(completion: completion)
@@ -239,7 +313,7 @@ final class JliLauncher {
             let timeoutTimer = DispatchSource.makeTimerSource(queue: timeoutQueue)
             timeoutTimer.schedule(deadline: .now() + timeoutSeconds)
             timeoutTimer.setEventHandler {
-                gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .timeout))
+                gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .timeout, mode: mode))
             }
             timeoutTimer.resume()
             timer = timeoutTimer
@@ -248,7 +322,7 @@ final class JliLauncher {
 
         // 进程级共享门闩预检（JNI 与 JLI 共用）：单进程仅支持一个 JVM。
         if JvmProcessGate.shared.isReserved {
-            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .alreadyLaunched))
+            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .alreadyLaunched, mode: mode))
             return
         }
 
@@ -259,36 +333,40 @@ final class JliLauncher {
         let libjliPath = plan.extractedRoot.appendingPathComponent(runtime.libjliRelativePath).path
 
         guard fileManager.fileExists(atPath: libjliPath) else {
-            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .libjliNotFound(libjliPath)))
+            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .libjliNotFound(libjliPath), mode: mode))
             return
         }
         guard fileManager.fileExists(atPath: libjvmPath) else {
             gate.finish(JliSelfCheckResult.failure(
                 javaMajor: major,
-                error: .invalidArguments("内置 JRE 缺少 libjvm.dylib：\(libjvmPath)")
+                error: .invalidArguments("内置 JRE 缺少 libjvm.dylib：\(libjvmPath)"), mode: mode
             ))
             return
         }
 
         let selfCheckDirectory = BundledJavaRuntimeCatalog.selfCheckDirectory()
-        let bootstrapClassURL = selfCheckDirectory.appendingPathComponent("fclce/Bootstrap.class")
-        guard fileManager.fileExists(atPath: bootstrapClassURL.path) else {
+        // 主类 → class 文件路径：`fclce.Bootstrap` → `fclce/Bootstrap.class`；
+        // `fclce.bridge.GraphicsBridgeProbe` → `fclce/bridge/GraphicsBridgeProbe.class`。
+        let mainClassRelativePath = mainClass.replacingOccurrences(of: ".", with: "/") + ".class"
+        let mainClassURL = selfCheckDirectory.appendingPathComponent(mainClassRelativePath)
+        guard fileManager.fileExists(atPath: mainClassURL.path) else {
             gate.finish(JliSelfCheckResult.failure(
                 javaMajor: major,
-                error: .invalidArguments("缺少自检主类 \(bootstrapClassURL.path)（应随 IPA 复制到 .app/JliSelfCheck/）")
+                error: .invalidArguments("缺少自检主类 \(mainClassURL.path)（应随 IPA 复制到 .app/JliSelfCheck/）"), mode: mode
             ))
             return
         }
 
         let arguments = BundledJavaRuntimeCatalog.jliLaunchArguments(
             classpathDirectory: selfCheckDirectory.path,
-            mainClass: "fclce.Bootstrap",
-            javaHome: plan.extractedRoot.path
+            mainClass: mainClass,
+            javaHome: plan.extractedRoot.path,
+            extra: extraArguments
         )
         guard !arguments.isEmpty else {
             gate.finish(JliSelfCheckResult.failure(
                 javaMajor: major,
-                error: .invalidArguments("JLI 参数列表为空")
+                error: .invalidArguments("JLI 参数列表为空"), mode: mode
             ))
             return
         }
@@ -296,7 +374,7 @@ final class JliLauncher {
         guard argvStrings.count >= 2 else {
             gate.finish(JliSelfCheckResult.failure(
                 javaMajor: major,
-                error: .invalidArguments("JLI argv 构造失败")
+                error: .invalidArguments("JLI argv 构造失败"), mode: mode
             ))
             return
         }
@@ -305,7 +383,7 @@ final class JliLauncher {
         let table: JliSymbolTable
         switch opened {
         case .failure(let error):
-            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: error))
+            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: error, mode: mode))
             return
         case .success(let symbolTable):
             table = symbolTable
@@ -313,7 +391,7 @@ final class JliLauncher {
         guard let launchFunction = table.launchFunction() else {
             gate.finish(JliSelfCheckResult.failure(
                 javaMajor: major,
-                error: .symbolNotFound("JLI_Launch（函数指针为空）")
+                error: .symbolNotFound("JLI_Launch（函数指针为空）"), mode: mode
             ))
             return
         }
@@ -332,7 +410,7 @@ final class JliLauncher {
             guard let duplicated = argument.withCString({ strdup($0) }) else {
                 gate.finish(JliSelfCheckResult.failure(
                     javaMajor: major,
-                    error: .invalidArguments("argv 字符串分配失败：\(argument)")
+                    error: .invalidArguments("argv 字符串分配失败：\(argument)"), mode: mode
                 ))
                 return
             }
@@ -360,7 +438,7 @@ final class JliLauncher {
             freeIfNeeded(launcherNameOptional)
             gate.finish(JliSelfCheckResult.failure(
                 javaMajor: major,
-                error: .invalidArguments("JLI 版本文本分配失败")
+                error: .invalidArguments("JLI 版本文本分配失败"), mode: mode
             ))
             return
         }
@@ -381,7 +459,7 @@ final class JliLauncher {
         guard let capture = StdioCapture() else {
             gate.finish(JliSelfCheckResult.failure(
                 javaMajor: major,
-                error: .invalidArguments("无法创建临时输出文件用于捕获 JLI stdout/stderr")
+                error: .invalidArguments("无法创建临时输出文件用于捕获 JLI stdout/stderr"), mode: mode
             ))
             return
         }
@@ -390,7 +468,7 @@ final class JliLauncher {
         // 真正调用 JLI_Launch 前的原子占位：进程级门闩与 JNI 链路共享，单进程仅支持一个 JVM，
         // 失败后也不重置（与 JNI_CreateJavaVM 侧行为一致）。
         guard JvmProcessGate.shared.tryReserveVM() else {
-            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .alreadyLaunched))
+            gate.finish(JliSelfCheckResult.failure(javaMajor: major, error: .alreadyLaunched, mode: mode))
             return
         }
 
@@ -420,7 +498,8 @@ final class JliLauncher {
         let rawText = String(data: outputData, encoding: .utf8)
             ?? String(decoding: outputData, as: UTF8.self)
         let parsed = Self.parseBootstrapFields(from: rawText)
-        let matched = rawText.contains("FCLCE_BOOTSTRAP_OK")
+        // 成功判定：退出码 0 且输出含本次模式的标记（bootstrap=FCLCE_BOOTSTRAP_OK / 图形桥=FCLCE_GRAPHICS_BRIDGE_OK）。
+        let matched = rawText.contains(marker)
         let succeeded = (returnCode == 0) && matched
         let truncatedOutput = String(rawText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
         let result = JliSelfCheckResult(
@@ -432,7 +511,8 @@ final class JliLauncher {
             rawOutput: truncatedOutput,
             returnCode: Int(returnCode),
             error: succeeded ? nil : .launchReturned(Int(returnCode)),
-            timestamp: Date()
+            timestamp: Date(),
+            mode: mode
         )
         gate.finish(result)
     }

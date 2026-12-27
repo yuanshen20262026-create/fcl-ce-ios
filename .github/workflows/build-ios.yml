@@ -222,10 +222,28 @@ jobs:
                       renderers_bytes += os.path.getsize(p)
           manifest = {
               "schemaVersion": 1,
-              "release": "v0.3.5-R2.1",
-              "note": "R1 完成资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；游戏启动/图形/输入桥未接通，未真机验证，本版仍不能进游戏。",
+              "release": "v0.3.6-R2.2",
+              "note": "R1 完成 12 项资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；R2.2 起图形桥接入第一方 JNI 桥（7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测、JVM 内 native→Java 输入回环自检；Swift 侧推送接口已导出但本轮 JLI 返回前 JVM 已销毁、未启用，R2.3 常驻 JVM 后接通），均未真机验证；未创建表面/GL 上下文、未注入游戏，游戏启动仍未接通，本版仍不能进游戏。",
               "assets": entries,
               "renderersTotal": {"fileCount": renderers_files, "totalBytes": renderers_bytes},
+              "firstPartyBridge": {
+                  "path": "bridge/libfclcebridge.dylib",
+                  "apiVersion": 1,
+                  "jniExports": [
+                      "Java_fclce_bridge_NativeBridge_nativeApiVersion",
+                      "Java_fclce_bridge_NativeBridge_nativeGraphicsProbe",
+                      "Java_fclce_bridge_NativeBridge_nativeEglProbe",
+                      "Java_fclce_bridge_NativeBridge_nativeInputSelfTest",
+                      "Java_fclce_bridge_NativeBridge_nativeShutdown",
+                      "JNI_OnLoad",
+                  ],
+                  "cExports": [
+                      "fclce_bridge_api_version",
+                      "fclce_bridge_input_push",
+                      "fclce_bridge_input_ready",
+                      "fclce_bridge_input_snapshot",
+                  ],
+              },
           }
           with open(os.path.join(runtime_dir, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
               json.dump(manifest, fh, ensure_ascii=False, indent=2)
@@ -234,6 +252,46 @@ jobs:
 
           echo "内置运行时资产下载与清理完成："
           du -sh "$RUNTIME_DIR"
+
+      # v0.3.6 R2.2：编译第一方 JNI 桥 dylib（Runtime/bridge/libfclcebridge.dylib）。
+      # 源码 Tools/graphics-bridge/src/*.m；JNI 头文件 Tools/graphics-bridge/include/{jni.h,jni_md.h}
+      # 为 OpenJDK 8u（GPL-2.0-only + CPE），仅编译期使用、不进 IPA（Tools/ 不被任何 target 引用）。
+      # -install_name @rpath/libfclcebridge.dylib：与 App 主二进制 LC_RPATH
+      # @executable_path/Runtime/renderers 配套；bridge 库本身不依赖任何第三方 dylib。
+      # 注意 macOS bash 3.2：变量紧跟中文写 ${VAR}；不要用 `xx | grep -q`（pipefail 下可能 SIGPIPE）。
+      - name: Build first-party JNI bridge dylib (R2.2)
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p runtime-build/runtime/bridge build
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$SDK" -dynamiclib -Os -fobjc-arc \
+            -install_name @rpath/libfclcebridge.dylib \
+            -ITools/graphics-bridge/include \
+            Tools/graphics-bridge/src/fclce_bridge.m Tools/graphics-bridge/src/fclce_graphics.m \
+            -framework Foundation \
+            -o runtime-build/runtime/bridge/libfclcebridge.dylib
+          ls -la runtime-build/runtime/bridge/libfclcebridge.dylib
+
+          # 构建期导出符号自检（10 个：5 个 JNI 函数（含 nativeShutdown）+ JNI_OnLoad + 4 个 C API）。
+          # nm 的符号名带前导下划线，故匹配 `_Java_...` / `_fclce_bridge_...`。
+          nm -gU runtime-build/runtime/bridge/libfclcebridge.dylib > build/bridge_exports_pre.txt
+          for sym in _Java_fclce_bridge_NativeBridge_nativeApiVersion \
+                     _Java_fclce_bridge_NativeBridge_nativeGraphicsProbe \
+                     _Java_fclce_bridge_NativeBridge_nativeEglProbe \
+                     _Java_fclce_bridge_NativeBridge_nativeInputSelfTest \
+                     _Java_fclce_bridge_NativeBridge_nativeShutdown \
+                     _JNI_OnLoad \
+                     _fclce_bridge_api_version \
+                     _fclce_bridge_input_push \
+                     _fclce_bridge_input_ready \
+                     _fclce_bridge_input_snapshot; do
+            if ! grep -q "${sym}$" build/bridge_exports_pre.txt; then
+              echo "错误：libfclcebridge.dylib 缺少导出符号 ${sym}"
+              cat build/bridge_exports_pre.txt
+              exit 1
+            fi
+          done
+          echo "OK  libfclcebridge.dylib 导出符号齐全（10 个）"
 
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
@@ -280,7 +338,8 @@ jobs:
           cp -R "$APP_SRC" build/ipa/Payload/
           APP="build/ipa/Payload/FCL-CE.app"
 
-          # 注入内置运行时资产（R1：JRE + 渲染库 + LWJGL + 许可文本 + manifest）
+          # 注入内置运行时资产（R1：JRE + 渲染库 + LWJGL + 许可文本 + manifest；
+          # R2.2：额外含第一方 JNI 桥 bridge/libfclcebridge.dylib）
           if [ ! -d runtime-build/runtime ]; then
             echo "错误：runtime-build/runtime 不存在，运行时资产下载步骤可能失败"
             exit 1
@@ -288,7 +347,9 @@ jobs:
           rm -rf "$APP/Runtime"
           cp -R runtime-build/runtime "$APP/Runtime"
 
-          # v0.3.4 R1 修复：云端打包复核发现 .app/Runtime 下 170 个 Mach-O 中有 117 个权限为 0644
+          # v0.3.4 R1 修复（v0.3.6 R2.2 仍适用，且下文 Mach-O 循环自动覆盖新增的
+          # Runtime/bridge/libfclcebridge.dylib：chmod 755 在前、ldid -S 在后，无需额外操作）：
+          # 云端打包复核发现 .app/Runtime 下 170 个 Mach-O 中有 117 个权限为 0644
           # （如 java-21-openjdk/lib/server/libjvm.dylib、renderers/libgl4es_114.dylib），缺可执行位；
           # 而 LWJGL natives 是 0755。为避免后续 dlopen 受权限影响，此处对所有 Mach-O 统一 chmod 755，
           # 且必须在 ldid 签名循环之前完成（签名与文件权限解耦，先落权限再签名）。
@@ -304,7 +365,7 @@ jobs:
                 ;;
             esac
           done < <(find "$APP/Runtime" -type f -print0)
-          echo "已对 $CHMOD_COUNT 个 Runtime Mach-O 文件执行 chmod 755"
+          echo "已对 ${CHMOD_COUNT} 个 Runtime Mach-O 文件执行 chmod 755（含 R2.2 新增的 bridge/libfclcebridge.dylib）"
 
           # 可执行文件名从 Info.plist 读取（XcodeGen 默认与 productName 一致，即 FCL-CE）。
           # 注意：ldid 的 -S 选项与 entitlements 路径之间不能有空格，否则 entitlement 不会注入。
@@ -325,7 +386,7 @@ jobs:
                 ;;
             esac
           done < <(find "$APP/Runtime" -type f -print0)
-          echo "已对 $SIGNED_COUNT 个 Runtime Mach-O 文件执行 ldid -S"
+          echo "已对 ${SIGNED_COUNT} 个 Runtime Mach-O 文件执行 ldid -S（含 R2.2 新增的 bridge/libfclcebridge.dylib）"
 
           # zip 使用 -qry 保留符号链接
           cd build/ipa && zip -qry FCL-CE.ipa Payload
@@ -335,6 +396,7 @@ jobs:
       - name: Verify embedded runtime in IPA payload
         run: |
           set -euo pipefail
+          mkdir -p build
           APP="build/ipa/Payload/FCL-CE.app"
           RT="$APP/Runtime"
 
@@ -491,6 +553,66 @@ jobs:
           fi
           echo "OK  JliSelfCheck/fclce/Bootstrap.class 存在，${BOOTSTRAP_SIZE} 字节"
 
+          echo "=== 第一方 JNI 桥校验（v0.3.6 R2.2） ==="
+          BRIDGE_LIB="$RT/bridge/libfclcebridge.dylib"
+          if [ ! -f "$BRIDGE_LIB" ]; then
+            echo "错误：缺少 Runtime/bridge/libfclcebridge.dylib"
+            exit 1
+          fi
+          BRIDGE_SIZE=$(stat -f%z "$BRIDGE_LIB" 2>/dev/null || echo 0)
+          if [ "$BRIDGE_SIZE" -le 0 ]; then
+            echo "错误：Runtime/bridge/libfclcebridge.dylib 为空（${BRIDGE_SIZE} 字节）"
+            exit 1
+          fi
+          BRIDGE_ARCHS=$(lipo -archs "$BRIDGE_LIB" 2>/dev/null | tr -d '\n' | sed 's/^ *//;s/ *$//' || true)
+          echo "OK  Runtime/bridge/libfclcebridge.dylib 存在，${BRIDGE_SIZE} 字节，架构 [${BRIDGE_ARCHS}]"
+          # 导出符号（nm 输出带前导下划线）：5 个 JNI 函数（含 nativeShutdown）+ JNI_OnLoad + 4 个 C API，共 10 个，
+          # 逐一文本匹配（不用管道 grep -q）。
+          nm -gU "$BRIDGE_LIB" > build/bridge_exports.txt
+          for sym in _Java_fclce_bridge_NativeBridge_nativeApiVersion \
+                     _Java_fclce_bridge_NativeBridge_nativeGraphicsProbe \
+                     _Java_fclce_bridge_NativeBridge_nativeEglProbe \
+                     _Java_fclce_bridge_NativeBridge_nativeInputSelfTest \
+                     _Java_fclce_bridge_NativeBridge_nativeShutdown \
+                     _JNI_OnLoad \
+                     _fclce_bridge_api_version \
+                     _fclce_bridge_input_push \
+                     _fclce_bridge_input_ready \
+                     _fclce_bridge_input_snapshot; do
+            if ! grep -q "${sym}$" build/bridge_exports.txt; then
+              echo "错误：libfclcebridge.dylib 缺少导出符号 ${sym}"
+              cat build/bridge_exports.txt
+              exit 1
+            fi
+          done
+          echo "OK  libfclcebridge.dylib 导出符号齐全（10 个）"
+
+          echo "=== 图形桥自检 Java 类校验（v0.3.6 R2.2） ==="
+          for rel in fclce/bridge/NativeBridge.class fclce/bridge/InputSink.class fclce/bridge/GraphicsBridgeProbe.class; do
+            class_path="$APP/JliSelfCheck/$rel"
+            if [ ! -f "$class_path" ]; then
+              echo "错误：缺少 JliSelfCheck/$rel"
+              exit 1
+            fi
+            class_size=$(stat -f%z "$class_path" 2>/dev/null || echo 0)
+            if [ "$class_size" -le 0 ]; then
+              echo "错误：JliSelfCheck/$rel 为空（${class_size} 字节）"
+              exit 1
+            fi
+            echo "OK  JliSelfCheck/$rel 存在，${class_size} 字节"
+          done
+
+          echo "=== App 主二进制 LC_RPATH 校验（v0.3.6 R2.2） ==="
+          EXE_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist" || echo "FCL-CE")
+          BIN_PATH="$APP/$EXE_NAME"
+          mkdir -p build
+          otool -l "$BIN_PATH" > build/app_load_commands.txt
+          if ! grep -q "Runtime/renderers" build/app_load_commands.txt; then
+            echo "错误：App 主二进制缺少 LC_RPATH @executable_path/Runtime/renderers（gl4es 的 @rpath/libEGL 与 OSMesa 的 @rpath/libglapi 将无法解析）"
+            exit 1
+          fi
+          echo "OK  App 主二进制含 LC_RPATH @executable_path/Runtime/renderers"
+
           echo "=== 汇总 ==="
           TOTAL_FILES=$(find "$RT" -type f | wc -l | tr -d ' ')
           RUNTIME_SIZE=$(du -sh "$RT" | awk '{print $1}')
@@ -498,10 +620,12 @@ jobs:
           echo "JRE 套数：$JRE_COUNT"
           echo "渲染库顶层条目：$RENDERER_LIBS"
           echo "JLI 自检 Bootstrap.class：${BOOTSTRAP_SIZE} 字节"
-          echo "Runtime 总文件数：$TOTAL_FILES"
-          echo "Runtime 解压大小：$RUNTIME_SIZE"
-          echo "IPA（Payload）大小：$IPA_SIZE"
-          echo "注意：R2.1 内置 JRE 已进入 JNI/JLI 自检链路（未真机验证），但游戏启动/图形/输入桥未接通，本版仍不能进游戏、未真机验证。"
+          echo "第一方 JNI 桥 libfclcebridge.dylib：${BRIDGE_SIZE} 字节"
+          echo "Runtime Mach-O 数量（含 R2.2 新增 bridge dylib）：${EXEC_MACHO_COUNT}（R1 时为 170，本版预期 171，以实际打印为准）"
+          echo "Runtime 总文件数：${TOTAL_FILES}"
+          echo "Runtime 解压大小：${RUNTIME_SIZE}"
+          echo "IPA（Payload）大小：${IPA_SIZE}"
+          echo "注意：R2.1 内置 JRE 已进入 JNI/JLI 自检链路，R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（Swift 侧推送接口已导出但本轮未启用——JLI 返回前 JVM 已销毁）；均未真机验证，未创建表面/GL 上下文、未注入游戏，游戏启动未接通，本版仍不能进游戏。"
 
       - name: List export result
         run: ls -la build/ipa

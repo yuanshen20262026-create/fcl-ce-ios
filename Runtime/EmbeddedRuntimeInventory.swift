@@ -50,7 +50,7 @@ struct EmbeddedRuntimeAsset: Equatable {
 
 /// 内置运行时资产目录（v0.3.4 R1）：恰好 12 项 = 4 JRE + 3 LWJGL + 5 渲染器资产。
 /// 二进制由 CI 按固定 SHA-256 下载并注入 IPA 的 `Runtime/` 目录（仓库不存二进制）；
-/// 本清单只做静态登记与清点，绝不宣称已接通启动/图形/输入桥。
+/// 本清单只做静态登记与清点，绝不宣称已接通游戏启动/图形表面/输入注入（R2.2 图形桥仅接入库加载/符号探测与 EGL 初始化探测，未真机验证）。
 enum EmbeddedRuntimeCatalog {
     /// 统一上游 release 地址前缀（Witch-Launcher/JDK-Java_iOS `jre-runtimes-20261108`）。
     static let runtimeReleaseTag = "jre-runtimes-20261108"
@@ -385,7 +385,7 @@ struct EmbeddedRuntimeInventoryReport: Equatable {
             "\(lwjgl.complete)/\(lwjgl.total) 套 LWJGL（3.3.3/3.3.6/3.4.1）、" +
             "\(renderer.complete)/\(renderer.total) 个渲染器组件已随包内置，" +
             "共 \(totalFiles) 个文件 / \(sizeText)；" +
-            "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），但游戏启动/图形/输入桥未接通，本版不能进游戏、未真机验证"
+            "内置 JRE 已进入 JNI/JLI 自检链路（R2.1），R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（未真机验证），但表面/GL 上下文与游戏输入注入未接通，本版不能进游戏、未真机验证"
         let missingLines = assets.filter { !$0.isComplete }.map { status -> String in
             let paths = status.missingPaths.isEmpty ? "(目录或文件缺失)" : status.missingPaths.joined(separator: "、")
             return "\(status.asset.id)@Runtime/\(status.asset.relativePath)：\(paths)"

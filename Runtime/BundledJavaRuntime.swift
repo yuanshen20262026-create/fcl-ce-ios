@@ -171,7 +171,7 @@ enum BundledJavaRuntimeCatalog {
         if fileManager.fileExists(atPath: libjavaURL.path) {
             keyDylibURLs.append(libjavaURL)
         }
-        let notes = "v0.3.5 R2.1：内置 JRE（\(runtime.relativeDirectory)，\(runtime.expectedVersion)）已进入 JNI/JLI 自检链路（libjvm=\(runtime.libjvmRelativePath)、libjli=\(runtime.libjliRelativePath)）；真机需 TrollStore/StikDebug 等侧载并开启 JIT/TX 才可能加载 libjvm；模拟器与无 JIT 环境会失败；未真机验证，本版仍不能进游戏，游戏启动/图形/输入桥未接通"
+        let notes = "v0.3.5 R2.1：内置 JRE（\(runtime.relativeDirectory)，\(runtime.expectedVersion)）已进入 JNI/JLI 自检链路（libjvm=\(runtime.libjvmRelativePath)、libjli=\(runtime.libjliRelativePath)）；v0.3.6 R2.2 起同一 JLI 链路新增图形桥自检（第一方 JNI 桥 Runtime/bridge/libfclcebridge.dylib：7 库 dlopen/符号探测 + MetalANGLE EGL 初始化探测 + JVM 内 native→Java 输入回环自检，未真机验证；不创建表面/GL 上下文、不注入游戏）；真机需 TrollStore/StikDebug 等侧载并开启 JIT/TX 才可能加载 libjvm；模拟器与无 JIT 环境会失败；未真机验证，本版仍不能进游戏，游戏启动/图形表面与输入注入未接通"
         return JreDeploymentPlan(
             assetIdentifier: "bundled-java-\(major.rawValue)",
             supportRoot: root,
@@ -245,6 +245,16 @@ enum BundledJavaRuntimeCatalog {
             args.append(item)
         }
         return args
+    }
+
+    /// 纯函数：图形桥自检程序参数（v0.3.6 R2.2）。
+    /// 返回 `["--runtime-root=<去空白后的 Runtime 目录>"]`；空串 / 纯空白返回 `[]`（不猜默认路径）。
+    static func graphicsBridgeProgramArguments(runtimeRoot: String) -> [String] {
+        let trimmed = runtimeRoot.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return []
+        }
+        return ["--runtime-root=\(trimmed)"]
     }
 
     /// 纯函数：完整 argv（含 `argv[0] = executableName`）。

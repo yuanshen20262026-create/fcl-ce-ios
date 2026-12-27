@@ -1510,6 +1510,336 @@ enum PortingSelfCheck {
             jliFailure.logFields()["errorReason"] ?? "nil"
         )
 
+        // 15. v0.3.6 R2.2：图形桥（JNI 桥目录/状态模型 · Mach-O 平台解析 · 输入事件编码 · JLI 图形模式）。
+        // 全部为纯函数断言：不 dlopen、不读文件、不创建表面/GL 上下文。
+
+        // 15.1 图形库目录：恰好 7 项、id 与顺序固定、路径/符号非空且各自不重复、覆盖已核实关键符号。
+        let graphicsLibraries = GraphicsBridgeCatalog.libraries
+        let graphicsIDs = graphicsLibraries.map { $0.id }
+        check(
+            "图形库目录恰好 7 项且 id/顺序固定（gl4es→metalangle_egl→metalangle_gles→moltenvk→osmesa→glapi→virgl）",
+            graphicsLibraries.count == 7
+                && graphicsIDs == ["gl4es", "metalangle_egl", "metalangle_gles", "moltenvk", "osmesa", "glapi", "virgl"],
+            graphicsIDs.joined(separator: ",")
+        )
+        let graphicsPathsUnique = Set(graphicsLibraries.map { $0.relativePath }).count == graphicsLibraries.count
+        let graphicsSymbolListsUnique = graphicsLibraries.allSatisfy { spec in
+            Set(spec.requiredSymbols).count == spec.requiredSymbols.count
+        }
+        let graphicsFieldsNonEmpty = graphicsLibraries.allSatisfy { spec in
+            !spec.id.isEmpty
+                && !spec.displayName.isEmpty
+                && !spec.license.isEmpty
+                && spec.relativePath.hasPrefix("renderers/")
+                && !spec.requiredSymbols.isEmpty
+                && spec.requiredSymbols.allSatisfy { !$0.isEmpty }
+                && !spec.role.isEmpty
+        }
+        let allGraphicsSymbols = Set(graphicsLibraries.flatMap { $0.requiredSymbols })
+        let verifiedKeySymbols: Set<String> = [
+            "gl4es_GetProcAddress",
+            "eglGetDisplay",
+            "eglInitialize",
+            "glGetString",
+            "vkCreateInstance",
+            "OSMesaMakeCurrent",
+            "glapi_get_proc_address",
+            "virgl_renderer_init"
+        ]
+        check(
+            "图形库路径与符号非空且各自不重复，符号表覆盖已核实关键符号（gl4es/EGL/GLES/MoltenVK/OSMesa/glapi/virgl）",
+            graphicsFieldsNonEmpty
+                && graphicsPathsUnique
+                && graphicsSymbolListsUnique
+                && verifiedKeySymbols.isSubset(of: allGraphicsSymbols),
+            "符号总数=\(allGraphicsSymbols.count) 路径唯一=\(graphicsPathsUnique)"
+        )
+
+        // 15.2 GraphicsLibraryLoadStatus.summary 四种形态如实表达（且均为单行）。
+        let statusMissingText = GraphicsLibraryLoadStatus.missingFile.summary
+        let statusLoadedText = GraphicsLibraryLoadStatus.loaded(resolved: 5, total: 5, missing: []).summary
+        let statusIncompleteText = GraphicsLibraryLoadStatus
+            .loaded(resolved: 3, total: 5, missing: ["glDrawArrays", "glViewport"]).summary
+        let statusDlopenFailedText = GraphicsLibraryLoadStatus
+            .dlopenFailed("dlopen(libEGL, 2): tried: '/x/libEGL' (no such file)").summary
+        check(
+            "GraphicsLibraryLoadStatus.summary 四种形态如实表达且为单行（missing_file/loaded/loaded+missing/dlopen_failed）",
+            statusMissingText == "missing_file"
+                && statusLoadedText == "loaded(5/5)"
+                && statusIncompleteText == "loaded(3/5,missing:glDrawArrays,glViewport)"
+                && statusDlopenFailedText.hasPrefix("dlopen_failed(")
+                && statusDlopenFailedText.hasSuffix(")")
+                && [statusMissingText, statusLoadedText, statusIncompleteText, statusDlopenFailedText]
+                    .allSatisfy { !$0.contains("\n") && !$0.contains("\r") },
+            "\(statusMissingText) | \(statusLoadedText) | \(statusIncompleteText) | \(statusDlopenFailedText)"
+        )
+
+        // 15.3 parseMachOPlatform：合成 mach_header_64 + load commands（小端字节序、纯内存 Data、无 IO）。
+        func makeUInt32LE(_ value: UInt32) -> [UInt8] {
+            return [
+                UInt8(value & 0xFF),
+                UInt8((value >> 8) & 0xFF),
+                UInt8((value >> 16) & 0xFF),
+                UInt8((value >> 24) & 0xFF)
+            ]
+        }
+        func makeMachO(magic: UInt32, commands: [(cmd: UInt32, size: UInt32, payload: [UInt32])]) -> Data {
+            var bytes: [UInt8] = []
+            bytes.append(contentsOf: makeUInt32LE(magic))                                   // 0  magic
+            bytes.append(contentsOf: makeUInt32LE(0x0100000C))                              // 4  cputype (arm64)
+            bytes.append(contentsOf: makeUInt32LE(0))                                       // 8  cpusubtype
+            bytes.append(contentsOf: makeUInt32LE(2))                                       // 12 filetype
+            bytes.append(contentsOf: makeUInt32LE(UInt32(commands.count)))                  // 16 ncmds
+            let sizeOfCommands = commands.reduce(UInt32(0)) { $0 + $1.size }
+            bytes.append(contentsOf: makeUInt32LE(sizeOfCommands))                          // 20 sizeofcmds
+            bytes.append(contentsOf: makeUInt32LE(0))                                       // 24 flags
+            bytes.append(contentsOf: makeUInt32LE(0))                                       // 28 reserved
+            for command in commands {
+                bytes.append(contentsOf: makeUInt32LE(command.cmd))
+                bytes.append(contentsOf: makeUInt32LE(command.size))
+                for value in command.payload {
+                    bytes.append(contentsOf: makeUInt32LE(value))
+                }
+                let written = 8 + command.payload.count * 4
+                if Int(command.size) > written {
+                    bytes.append(contentsOf: [UInt8](repeating: 0, count: Int(command.size) - written))
+                }
+            }
+            return Data(bytes)
+        }
+        let iosBuildVersionData = makeMachO(
+            magic: 0xfeedfacf,
+            commands: [(cmd: 0x32, size: 24, payload: [2, 0x000F0000, 0x000F0000, 0])]
+        )
+        let macOSBuildVersionData = makeMachO(
+            magic: 0xfeedfacf,
+            commands: [(cmd: 0x32, size: 24, payload: [1, 0x000D0000, 0x000D0000, 0])]
+        )
+        check(
+            "parseMachOPlatform 解析 LC_BUILD_VERSION（0x32）：platform=2→iOS、platform=1→macOS",
+            GraphicsBridgeCatalog.parseMachOPlatform(iosBuildVersionData) == .ios
+                && GraphicsBridgeCatalog.parseMachOPlatform(macOSBuildVersionData) == .macos,
+            "ios=\(GraphicsBridgeCatalog.parseMachOPlatform(iosBuildVersionData)?.rawValue ?? "nil") macOS=\(GraphicsBridgeCatalog.parseMachOPlatform(macOSBuildVersionData)?.rawValue ?? "nil")"
+        )
+        let iosMinVersionData = makeMachO(
+            magic: 0xfeedfacf,
+            commands: [(cmd: 0x25, size: 16, payload: [0x000C0000, 0x000C0000])]
+        )
+        let macOSMinVersionData = makeMachO(
+            magic: 0xfeedfacf,
+            commands: [(cmd: 0x24, size: 16, payload: [0x000B0000, 0x000B0000])]
+        )
+        check(
+            "parseMachOPlatform 回退 LC_VERSION_MIN_IPHONEOS（0x25）→iOS、LC_VERSION_MIN_MACOSX（0x24）→macOS",
+            GraphicsBridgeCatalog.parseMachOPlatform(iosMinVersionData) == .ios
+                && GraphicsBridgeCatalog.parseMachOPlatform(macOSMinVersionData) == .macos,
+            "ios=\(GraphicsBridgeCatalog.parseMachOPlatform(iosMinVersionData)?.rawValue ?? "nil") macOS=\(GraphicsBridgeCatalog.parseMachOPlatform(macOSMinVersionData)?.rawValue ?? "nil")"
+        )
+        let wrongMagicData = makeMachO(
+            magic: 0xbadc0ffe,
+            commands: [(cmd: 0x32, size: 24, payload: [2, 0x000F0000, 0x000F0000, 0])]
+        )
+        check(
+            "parseMachOPlatform 非法 magic 返回 nil（不猜测平台）",
+            GraphicsBridgeCatalog.parseMachOPlatform(wrongMagicData) == nil,
+            "nil=\(GraphicsBridgeCatalog.parseMachOPlatform(wrongMagicData) == nil)"
+        )
+        let truncatedHeaderData = Data(iosBuildVersionData.prefix(24))
+        let truncatedCommandData = Data(iosBuildVersionData.prefix(40))
+        check(
+            "parseMachOPlatform 截断数据返回 nil（头部不足 32 字节 / load command 被截断均不越界）",
+            GraphicsBridgeCatalog.parseMachOPlatform(truncatedHeaderData) == nil
+                && GraphicsBridgeCatalog.parseMachOPlatform(truncatedCommandData) == nil
+                && GraphicsBridgeCatalog.parseMachOPlatform(Data()) == nil,
+            "header=\(truncatedHeaderData.count)B command=\(truncatedCommandData.count)B"
+        )
+
+        // 15.4 JniInputEventCodec.encode：事件 → (kind, code, x, y)。
+        let pointerDownEncoded = JniInputEventCodec.encode(.pointerDown(x: 0.5, y: 0.5))
+        let pointerMoveEncoded = JniInputEventCodec.encode(.pointerMove(x: 0.25, y: 0.75))
+        let pointerUpEncoded = JniInputEventCodec.encode(.pointerUp(x: 0.5, y: 0.5))
+        check(
+            "JniInputEventCodec pointer 三态映射到 kind=2/3/4 且坐标原样保留",
+            pointerDownEncoded == JniInputEvent(kind: 2, code: 0, x: 0.5, y: 0.5)
+                && pointerMoveEncoded == JniInputEvent(kind: 3, code: 0, x: 0.25, y: 0.75)
+                && pointerUpEncoded == JniInputEvent(kind: 4, code: 0, x: 0.5, y: 0.5),
+            "kind=\(pointerDownEncoded.kind)/\(pointerMoveEncoded.kind)/\(pointerUpEncoded.kind)"
+        )
+        let spaceGLFWCode = KeycodeMap.shared.glfwCode(for: "space") ?? -1
+        let keyDownEncoded = JniInputEventCodec.encode(.keyDown(symbol: "space"))
+        let keyUpEncoded = JniInputEventCodec.encode(.keyUp(symbol: "space"))
+        check(
+            "JniInputEventCodec keyDown/keyUp 用 KeycodeMap 的 GLFW 键码且 kind=0/1",
+            spaceGLFWCode > 0
+                && keyDownEncoded == JniInputEvent(kind: 0, code: Int32(spaceGLFWCode), x: 0, y: 0)
+                && keyUpEncoded == JniInputEvent(kind: 1, code: Int32(spaceGLFWCode), x: 0, y: 0),
+            "space=\(spaceGLFWCode)"
+        )
+        let unknownKeyEncoded = JniInputEventCodec.encode(.keyDown(symbol: "fclce-no-such-key-symbol"))
+        check(
+            "JniInputEventCodec 未知键符 code 回退 -1（不猜测键码）",
+            unknownKeyEncoded == JniInputEvent(kind: 0, code: -1, x: 0, y: 0),
+            "code=\(unknownKeyEncoded.code)"
+        )
+        let gamepadPressedEncoded = JniInputEventCodec.encode(.gamepadButton(index: 3, pressed: true))
+        let gamepadReleasedEncoded = JniInputEventCodec.encode(.gamepadButton(index: 3, pressed: false))
+        check(
+            "JniInputEventCodec gamepadButton 映射到 kind=5 且 pressed 编成 1/0",
+            gamepadPressedEncoded == JniInputEvent(kind: 5, code: 3, x: 1, y: 0)
+                && gamepadReleasedEncoded == JniInputEvent(kind: 5, code: 3, x: 0, y: 0),
+            "pressed=\(gamepadPressedEncoded.x) released=\(gamepadReleasedEncoded.x)"
+        )
+        let gyroscopeEncoded = JniInputEventCodec.encode(.gyroscope(x: 0.125, y: 0.5, z: 0.875))
+        check(
+            "JniInputEventCodec gyroscope 映射到 kind=7 且忽略 y、x/z 落到 (x,y)",
+            gyroscopeEncoded == JniInputEvent(kind: 7, code: 0, x: 0.125, y: 0.875),
+            "x=\(gyroscopeEncoded.x) y=\(gyroscopeEncoded.y)"
+        )
+
+        // 15.5 displayText 诚实性：所有分支都含「未真机验证」「不能进游戏」。
+        let pushOutcomes: [JniInputPushOutcome] = [
+            .pushed,
+            .notReady,
+            .failed("fclce_bridge_input_push 返回 -2")
+        ]
+        check(
+            "JniInputPushOutcome 全部分支（pushed/notReady/failed）displayText 含未真机验证与不能进游戏",
+            pushOutcomes.allSatisfy { $0.displayText.contains("未真机验证") && $0.displayText.contains("不能进游戏") },
+            pushOutcomes.map { $0.displayText }.joined(separator: " | ")
+        )
+        let bridgeLoadStatuses: [JniBridgeLoadStatus] = [
+            .missing,
+            .loaded(apiVersion: 1, inputReady: true),
+            .loaded(apiVersion: 1, inputReady: false),
+            .failed("dlopen 失败：libfclcebridge.dylib")
+        ]
+        check(
+            "JniBridgeLoadStatus 全部分支（missing/loaded/failed）displayText 含未真机验证与不能进游戏，且 loaded 文案交代 JVM 已销毁/不可推送",
+            bridgeLoadStatuses.allSatisfy { $0.displayText.contains("未真机验证") && $0.displayText.contains("不能进游戏") }
+                && bridgeLoadStatuses[1].isInputReady
+                && !bridgeLoadStatuses[2].isInputReady
+                && bridgeLoadStatuses[1].isLoaded
+                && !bridgeLoadStatuses[0].isLoaded
+                && bridgeLoadStatuses[1].displayText.contains("输入回环就绪=是")
+                && bridgeLoadStatuses[2].displayText.contains("输入回环就绪=否")
+                && bridgeLoadStatuses[1].displayText.contains("JLI 自检返回前 JVM 已销毁")
+                && bridgeLoadStatuses[1].displayText.contains("R2.3"),
+            bridgeLoadStatuses.map { $0.displayText }.joined(separator: " | ")
+        )
+
+        // 15.6 GraphicsBridgeReport：primaryChainLoadable 判定、summary 诚实句、detailLines 覆盖范围。
+        func makeGraphicsProbeResult(_ id: String, _ status: GraphicsLibraryLoadStatus) -> GraphicsLibraryProbeResult {
+            let relativePath = GraphicsBridgeCatalog.libraries.first { $0.id == id }?.relativePath
+                ?? "renderers/unknown.dylib"
+            return GraphicsLibraryProbeResult(id: id, displayName: id, relativePath: relativePath, status: status)
+        }
+        let reportLibraries: [GraphicsLibraryProbeResult] = [
+            makeGraphicsProbeResult("gl4es", .loaded(resolved: 5, total: 5, missing: [])),
+            makeGraphicsProbeResult("metalangle_egl", .loaded(resolved: 7, total: 7, missing: [])),
+            makeGraphicsProbeResult("metalangle_gles", .loaded(resolved: 7, total: 7, missing: [])),
+            makeGraphicsProbeResult("moltenvk", .loaded(resolved: 5, total: 5, missing: [])),
+            makeGraphicsProbeResult("osmesa", .loaded(resolved: 5, total: 5, missing: [])),
+            makeGraphicsProbeResult("glapi", .loaded(resolved: 2, total: 2, missing: [])),
+            makeGraphicsProbeResult("virgl", .loaded(resolved: 3, total: 3, missing: []))
+        ]
+        let reportNatives: [LwjglNativePlatformStatus] = [
+            LwjglNativePlatformStatus(version: "3.3.3", name: "liblwjgl.dylib", platform: .ios),
+            LwjglNativePlatformStatus(version: "3.3.3", name: "libglfw.dylib", platform: .macos)
+        ]
+        let healthyReport = GraphicsBridgeReport(
+            generatedAt: Date(timeIntervalSince1970: 0),
+            runtimeRootPath: "/App/Runtime",
+            libraries: reportLibraries,
+            lwjglNatives: reportNatives
+        )
+        let brokenReport = GraphicsBridgeReport(
+            generatedAt: Date(timeIntervalSince1970: 0),
+            runtimeRootPath: "/App/Runtime",
+            libraries: [makeGraphicsProbeResult("gl4es", .missingFile)] + Array(reportLibraries.dropFirst()),
+            lwjglNatives: reportNatives
+        )
+        let partialReport = GraphicsBridgeReport(
+            generatedAt: Date(timeIntervalSince1970: 0),
+            runtimeRootPath: "/App/Runtime",
+            libraries: [
+                makeGraphicsProbeResult("gl4es", .loaded(resolved: 4, total: 5, missing: ["glViewport"]))
+            ] + Array(reportLibraries.dropFirst()),
+            lwjglNatives: reportNatives
+        )
+        check(
+            "GraphicsBridgeReport.summary 含 primaryChainLoadable 判定与未真机验证/不能进游戏",
+            healthyReport.primaryChainLoadable
+                && !brokenReport.primaryChainLoadable
+                && !partialReport.primaryChainLoadable
+                && healthyReport.summary().contains("primaryChainLoadable=true")
+                && brokenReport.summary().contains("primaryChainLoadable=false")
+                && healthyReport.summary().contains("已加载库 7/7")
+                && healthyReport.summary().contains("未真机验证")
+                && healthyReport.summary().contains("不能进游戏"),
+            healthyReport.summary()
+        )
+        let healthyDetailLines = healthyReport.detailLines()
+        check(
+            "GraphicsBridgeReport.detailLines 覆盖运行时根 + 7 库 + LWJGL natives + 诚实说明且含 macOS 警告",
+            healthyDetailLines.count == 1 + reportLibraries.count + reportNatives.count + 1
+                && healthyDetailLines.contains { $0.contains("macOS 构建") && $0.contains("iOS 不可加载") }
+                && healthyDetailLines.contains { $0.contains("未真机验证") },
+            "行数=\(healthyDetailLines.count)"
+        )
+
+        // 15.7 graphicsBridgeProgramArguments：空/空白 → []；正常 → --runtime-root=<trim 后路径>。
+        let emptyArguments = BundledJavaRuntimeCatalog.graphicsBridgeProgramArguments(runtimeRoot: "")
+        let blankArguments = BundledJavaRuntimeCatalog.graphicsBridgeProgramArguments(runtimeRoot: " \n\t ")
+        let trimmedArguments = BundledJavaRuntimeCatalog.graphicsBridgeProgramArguments(runtimeRoot: " /x/Runtime ")
+        check(
+            "graphicsBridgeProgramArguments 空/空白返回空数组，正常值去空白后拼 --runtime-root=",
+            emptyArguments.isEmpty
+                && blankArguments.isEmpty
+                && trimmedArguments == ["--runtime-root=/x/Runtime"],
+            trimmedArguments.joined(separator: " ")
+        )
+
+        // 15.8 JliLaunchMode 与 JliSelfCheckResult.mode（默认 .bootstrap、图形模式可区分）。
+        let launchModes: [JliLaunchMode] = [.bootstrap, .graphicsBridge]
+        check(
+            "JliLaunchMode 两种模式 rawValue 为 bootstrap / graphicsBridge",
+            launchModes.map { $0.rawValue } == ["bootstrap", "graphicsBridge"]
+                && JliLaunchMode(rawValue: "graphicsBridge") == .graphicsBridge
+                && JliLaunchMode(rawValue: "bootstrap") == .bootstrap,
+            launchModes.map { $0.rawValue }.joined(separator: ",")
+        )
+        let defaultModeResult = JliSelfCheckResult.failure(javaMajor: .java21, error: .timeout)
+        let graphicsModeResult = JliSelfCheckResult.failure(
+            javaMajor: .java21,
+            error: .launchReturned(1),
+            returnCode: 1,
+            mode: .graphicsBridge
+        )
+        check(
+            "JliSelfCheckResult 默认 mode=.bootstrap，图形模式 summary/logFields 含 graphicsBridge",
+            defaultModeResult.mode == .bootstrap
+                && graphicsModeResult.mode == .graphicsBridge
+                && graphicsModeResult.summary().contains("graphicsBridge")
+                && graphicsModeResult.logFields()["mode"] == "graphicsBridge"
+                && defaultModeResult.logFields()["mode"] == "bootstrap",
+            "\(graphicsModeResult.logFields()["mode"] ?? "nil") / \(defaultModeResult.logFields()["mode"] ?? "nil")"
+        )
+
+        // 15.9 LwjglNativePlatformStatus.summary：iOS 可加载 vs macOS 构建不可加载。
+        let iosNativeStatus = LwjglNativePlatformStatus(version: "3.4.1", name: "liblwjgl.dylib", platform: .ios)
+        let macOSNativeStatus = LwjglNativePlatformStatus(version: "3.4.1", name: "libglfw.dylib", platform: .macos)
+        let unknownNativeStatus = LwjglNativePlatformStatus(version: "3.4.1", name: "libunknown.dylib", platform: .unknown)
+        check(
+            "LwjglNativePlatformStatus.summary 区分 iOS 可加载 / macOS 构建（iOS 不可加载）/ 未知",
+            iosNativeStatus.summary().contains("iOS 可加载")
+                && !iosNativeStatus.summary().contains("iOS 不可加载")
+                && macOSNativeStatus.summary().contains("macOS 构建")
+                && macOSNativeStatus.summary().contains("iOS 不可加载")
+                && unknownNativeStatus.summary().contains("未知")
+                && unknownNativeStatus.summary().contains("iOS 不可加载"),
+            "\(iosNativeStatus.summary()) | \(macOSNativeStatus.summary())"
+        )
+
         return results
     }
 }

@@ -49,7 +49,7 @@ struct GraphicsChainNode: Equatable {
     }
 }
 
-/// 结构化图形转译链（M4）：内建结论 `integrated=.notIntegrated`（转译桥未接通）。
+/// 结构化图形转译链（M4）：内建结论 `integrated=.notIntegrated`（转译桥未接通；R2.2 图形桥只做库加载/符号探测）。
 /// v0.3.4 R1 起原生库已随包内置，`anyBinaryBundled=true` 如实反映打包事实，但仍不等于可运行。
 struct GraphicsTranslationChain: Equatable {
     var backend: RendererBackend
@@ -60,7 +60,7 @@ struct GraphicsTranslationChain: Equatable {
 
     /// 诚实说明：原生库已随包内置（R1），但转译桥未接通、未集成；与 M4 纯 Metal 几何自检是两条链路。
     func honestNote() -> String {
-        return "渲染库原生库已随包内置（R1：GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virgl），但图形转译桥尚未接通、integrated 仍 .notIntegrated；M4 几何自检为纯 Metal 代码路径（非游戏画面 / 非 MC 方块）；须接通桥接并真机侧载验证，本版仍不能进游戏、未真机验证"
+        return "渲染库原生库已随包内置（R1：GL4ES / MetalANGLE / MoltenVK / OSMesa·Zink / virgl）；R2.2 图形桥已对 7 个库做 dlopen/符号探测并对 MetalANGLE EGL 做初始化探测（未真机验证；未创建表面/GL 上下文、未注入游戏），但图形转译桥与 integrated 仍 .notIntegrated；M4 几何自检为纯 Metal 代码路径（非游戏画面 / 非 MC 方块）；须真机侧载验证，本版仍不能进游戏、未真机验证"
     }
 
     /// 人类可读摘要。
@@ -95,20 +95,20 @@ final class RendererPolicy {
     func note(for backend: RendererBackend) -> String {
         switch backend {
         case .auto:
-            return "自动选择（渲染库已随包内置（R1），但转译桥未接通、未集成；须真机验证，本版仍不能进游戏）"
+            return "自动选择（渲染库已随包内置（R1）；R2.2 图形桥已接入库加载/符号探测与 EGL 初始化探测（未真机验证），但转译桥未接通、未集成；须真机验证，本版仍不能进游戏）"
         case .gl4es:
-            return "GL4ES 兼容层（MIT，libgl4es_114.dylib 已随包内置（R1）；转译桥未接通，须真机验证）"
+            return "GL4ES 兼容层（MIT，libgl4es_114.dylib 已随包内置（R1）；R2.2 图形桥已接入 dlopen/符号探测（未真机验证），转译桥未接通，须真机验证）"
         case .moltenVK:
-            return "MoltenVK 转译（Apache-2.0，libMoltenVK.dylib 已随包内置（R1）；Khronos 已弃用、社区维护；转译桥未接通）"
+            return "MoltenVK 转译（Apache-2.0，libMoltenVK.dylib 已随包内置（R1）；Khronos 已弃用、社区维护；R2.2 已接入符号探测、未真机验证；转译桥未接通）"
         case .zink:
-            return "Zink 实验后端（Mesa OSMesa 已随包内置（R1）；转译桥未接通，需真机验证）"
+            return "Zink 实验后端（Mesa OSMesa 已随包内置（R1）；R2.2 已接入符号探测、未真机验证；转译桥未接通，需真机验证）"
         case .software:
-            return "软件渲染降级（仅启动器模式；渲染库已随包内置（R1）但转译桥未接通）"
+            return "软件渲染降级（仅启动器模式；渲染库已随包内置（R1），R2.2 仅接入库加载/符号探测，转译桥未接通）"
         }
     }
 
     /// 按后端返回 OpenGL → GL4ES → MetalANGLE / MoltenVK → Metal 的有序节点与 Vendor 依赖清单。
-    /// 所有节点与依赖均为 `.notIntegrated`（转译桥未接通）；原生库随包内置使 `anyBinaryBundled=true`。
+    /// 所有节点与依赖均为 `.notIntegrated`（转译桥未接通；R2.2 只做 dlopen/符号探测与 EGL 初始化探测）；原生库随包内置使 `anyBinaryBundled=true`。
     func chain(for backend: RendererBackend) -> GraphicsTranslationChain {
         let gl4es = VendorComponentRequirement(
             name: "GL4ES",

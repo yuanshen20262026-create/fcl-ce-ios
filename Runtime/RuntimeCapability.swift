@@ -15,7 +15,7 @@ enum JniChainStatus: Equatable {
         case .notImplemented:
             return "未实现"
         case .codeReadyUnverified:
-            return "代码链路已实现，内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；游戏启动/图形/输入桥未接通，本版不能进游戏"
+            return "代码链路已实现，内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（未真机验证），但表面/GL 上下文与游戏输入注入未接通，本版不能进游戏"
         case .failedOnDevice(let reason):
             return "真机链路失败：\(reason)"
         case .verifiedOnDevice:
@@ -39,7 +39,7 @@ enum SubsystemChainStatus: Equatable {
         case .notImplemented:
             return "未实现"
         case .codeReadyUnverified:
-            return "代码链路已实现，JRE/渲染库已随包内置（R1），内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；须接通游戏启动/图形/输入桥并真机验证，本版不能进游戏"
+            return "代码链路已实现，JRE/渲染库已随包内置（R1），内置 JRE 已进入 JNI/JLI 自检链路（R2.1，未真机验证）；R2.2 图形桥已接入库加载/符号探测与 EGL 初始化探测（未真机验证），未创建表面/GL 上下文、未注入游戏；须接通游戏启动并真机验证，本版不能进游戏"
         case .failedOnDevice(let reason):
             return "真机链路失败：\(reason)"
         case .verifiedOnDevice:

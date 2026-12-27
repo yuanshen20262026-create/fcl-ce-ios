@@ -6,16 +6,16 @@
 
 ## 一、这是什么
 
-FCL-CE 的 iOS 适配工程：启动器层已实现全部 8 个功能页与数据层（Batch A–D），运行时层已实现 M2–M5 的纯原创代码链路，**v0.3.4 R1 起运行时二进制随 IPA 内置**，**v0.3.5 R2.1 起内置 JRE 进入 JNI/JLI 自检链路**，云端可编译出 IPA：
+FCL-CE 的 iOS 适配工程：启动器层已实现全部 8 个功能页与数据层（Batch A–D），运行时层已实现 M2–M5 的纯原创代码链路，**v0.3.4 R1 起运行时二进制随 IPA 内置**，**v0.3.5 R2.1 起内置 JRE 进入 JNI/JLI 自检链路**，**v0.3.6 R2.2 起图形桥接入第一方 JNI 桥（7 库 dlopen/符号探测 + MetalANGLE EGL 初始化探测 + JVM 内 native→Java 输入回环自检，Swift 侧推送本轮未启用）**，云端可编译出 IPA：
 
 - Swift + SwiftUI，MVVM + 分层（`Features / Core / Runtime / Vendor`）。
 - 最低 iOS 15（TrollStore 主力区间），不使用 SwiftData（避免 iOS 17+ 依赖）。
 - 持久化用 Codable + JSON 原子写入（先写 `.tmp` 再 rename）。
 - 由 XcodeGen 生成工程，云端 GitHub Actions 编译并导出 IPA。
 
-**当前状态（v0.3.5 R2.1）**：启动器层功能完整（启动/版本/下载/管理/账户/联机/工具/设置 8 个 Tab，其中联机已在 v0.3.3.1 做到真实可用）；运行时资产已随 IPA 内置——4 套 JRE（8/17/21/25）、3 套 LWJGL、5 类渲染库共 12 项由 CI 按固定 SHA-256 下载校验后注入 `Runtime/`。**R2.1 把内置 JRE 真正接入可执行的自检链路**：JNI 自检改用 `Runtime/java_runtimes/java-*-openjdk` 部署计划并追加 `-Djava.home`；新增 `JliLauncher` 通过 `dlopen(libjli) → JLI_Launch` 启动随包最小主类 `fclce.Bootstrap`（单进程仅一次）。**但游戏启动、图形转译桥、输入注入桥仍未接通，真实 `.minecraft` 安装也未接通，且未真机验证；点击启动仍只会显示「仅启动器模式」提示页。本版仍不能进游戏**，不假装已实现游戏运行。
+**当前状态（v0.3.6 R2.2）**：启动器层功能完整（启动/版本/下载/管理/账户/联机/工具/设置 8 个 Tab，其中联机已在 v0.3.3.1 做到真实可用）；运行时资产已随 IPA 内置——4 套 JRE（8/17/21/25）、3 套 LWJGL、5 类渲染库共 12 项由 CI 按固定 SHA-256 下载校验后注入 `Runtime/`。**R2.1 把内置 JRE 真正接入可执行的自检链路**：JNI 自检改用 `Runtime/java_runtimes/java-*-openjdk` 部署计划并追加 `-Djava.home`；新增 `JliLauncher` 通过 `dlopen(libjli) → JLI_Launch` 启动随包最小主类 `fclce.Bootstrap`（单进程仅一次）。**R2.2 把图形桥接到「第一方 JNI 桥 + 库加载/符号解析 + MetalANGLE EGL 初始化探测 + JVM 内 native→Java 输入回环自检（Swift 侧推送本轮未启用）」这一层**：CI 编译 `Runtime/bridge/libfclcebridge.dylib`（`Tools/graphics-bridge/**` 原创源码），JLI 以 `fclce.bridge.GraphicsBridgeProbe` 为最小主类在 JVM 内对 7 个内置渲染库做 `dlopen`/`dlsym`、对 MetalANGLE 做 EGL 初始化探测，并在 JVM 内用 `nativeInputSelfTest` 把输入事件回环进 Java `fclce.bridge.InputSink`（Swift 侧推送接口已导出但本轮未启用：JLI 同步返回前 JVM 已 `DestroyJavaVM`，探针 `main` 返回前调 `NativeBridge.nativeShutdown()` 清空 C 状态；R2.3 常驻 JVM 后接通）。**R2.2 明确不创建游戏表面/GL 上下文、不绑定 UIView/CAMetalLayer、不注入游戏、不启动游戏**；**游戏启动、图形表面与转译渲染、输入注入、真实 `.minecraft` 安装仍未接通，且全部未真机验证**（LWJGL 自带 `libglfw` 等为 macOS 构建、iOS 不可加载）；点击启动仍只会显示「仅启动器模式」提示页。**本版仍不能进游戏**，不假装已实现游戏运行。
 
-> R1（v0.3.4）把运行时资产按固定校验值打进 IPA（解压后约 +500MB 量级，产物名不变）；R2.1（v0.3.5）让内置 JRE 进入 JNI/JLI 自检代码路径（尚未真机验证）。清单、落点、校验值与 CI 校验项见 **`docs/RUNTIME_ASSETS.md`**；对应的法务变化见 `docs/THIRD_PARTY_NOTICES.md` 与 `docs/legal-openjdk-review.md` 第六节。
+> R1（v0.3.4）把运行时资产按固定校验值打进 IPA（解压后约 +500MB 量级，产物名不变）；R2.1（v0.3.5）让内置 JRE 进入 JNI/JLI 自检代码路径（尚未真机验证）；R2.2（v0.3.6）让图形库/EGL/JVM 内 native→Java 输入回环自检进入 JVM 内自检代码路径（Swift 侧推送本轮未启用）（同样尚未真机验证，且不建表面/上下文、不注入）。清单、落点、校验值、桥导出符号与 CI 校验项见 **`docs/RUNTIME_ASSETS.md`**（含 §2.4 第一方 JNI 桥与 LWJGL natives 平台事实表）；对应的法务变化见 `docs/THIRD_PARTY_NOTICES.md` 与 `docs/legal-openjdk-review.md`。
 
 ## 二、原创边界声明
 
@@ -41,6 +41,8 @@ FCL-iOS/
 │   └── Vendor/                     # 第三方依赖隔离目录（仅规范骨架，无二进制）
 ├── Resources/Assets.xcassets/      # 图标资源
 ├── Tools/protocol-test/            # CI 协议回环自测（不进入 App target）
+├── Tools/graphics-bridge/          # 第一方 JNI 桥源码（.m/.h/java）+ 构建期 OpenJDK jni.h（不进 App target / 不进 IPA）
+├── Tools/jli-selfcheck/            # JLI 最小自检主类源码（不进 App target）
 ├── docs/                           # BUILD_IPA.md / DISTRIBUTION.md / RUNTIME_ASSETS.md /
 │                                   # THIRD_PARTY_NOTICES.md / legal-openjdk-review.md / 清单等
 └── .github/workflows/build-ios.yml # 云端编译导出 IPA（含资产固定 SHA-256 下载与打包后校验）
@@ -98,3 +100,17 @@ Xcode 中选择 scheme `FCL-CE`，Target 选任意 iOS 15+ 模拟器或真机即
   「内置 JRE 启动自检（R2.1）」卡片。**真机需侧载并开启 JIT/TX 才可能加载 `libjvm`/`libjli`，模拟器与无 JIT
   环境会失败；本版仍不能进游戏、未真机验证**：`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、
   `isGameRuntimeReady()` 仍恒 `false`，游戏启动/图形转译桥/输入注入桥均未接通。详见 `docs/ios-parity-checklist.md` §17.6。
+- v0.3.6 R2.2 边界：**图形桥接通到 JNI 桥 + 库加载/符号解析 + MetalANGLE EGL 初始化探测 + JVM 内 native→Java 输入回环自检**——
+  新增 `Tools/graphics-bridge/**`（`fclce_bridge.m`/`fclce_graphics.m`、编译期 OpenJDK 8u `jni.h`/`jni_md.h`、Java 8 自检类
+  `NativeBridge`/`InputSink`/`GraphicsBridgeProbe`）、CI 步骤 `Build first-party JNI bridge dylib (R2.2)` 编译
+  `Runtime/bridge/libfclcebridge.dylib`、`project.yml` 在 Debug/Release 都加 `OTHER_LDFLAGS: -Wl,-rpath,@executable_path/Runtime/renderers`
+  （gl4es 依赖 `@rpath/libEGL`/`libGLESv2`、OSMesa 依赖 `@rpath/libglapi`，而 IPA 里库在 `Runtime/renderers/`，CI 用 `otool -l` 校验）、
+  新增 `Runtime/GraphicsBridge.swift`（7 库 dlopen/dlsym 探测 + LWJGL natives Mach-O 平台解析）与 `Runtime/JniBridge.swift`
+  （只读探测 `fclce_bridge_api_version`/`fclce_bridge_input_ready` + `InputEvent` 编码；`push`/`snapshot`/`pushDemoEvents` 已移除——
+  `JLI_Launch` 同步返回前 JVM 已 `DestroyJavaVM`，探针 `main` 返回前调 `NativeBridge.nativeShutdown()` 清空 C 状态，
+  Swift 侧推送本轮不可达；C 接口保留为 R2.3 常驻 JVM 契约）、`JliLauncher` 新增 `JliLaunchMode` 与 `runGraphicsBridgeSelfCheck`（共享单 JVM 门闩）、
+  自检页第三段不再提供 Swift 推送按钮，改为固定说明；
+  自检页新增「图形桥自检（R2.2：LWJGL / GL4ES / MetalANGLE）」卡片。**明确不创建游戏表面/GL 上下文、不绑定 UIView/CAMetalLayer、
+  不注入游戏、不调用任何 `gl*` 渲染入口；全部未真机验证；LWJGL 自带 `libglfw`/`libopenal`/`libfreetype` 等为 macOS 构建、iOS 不可加载
+  （GLFW 窗口路径待后续）**。`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`isGameRuntimeReady()` 仍恒 `false`，
+  **本版仍不能进游戏**。详见 `docs/ios-parity-checklist.md` §17.7 与 `docs/RUNTIME_ASSETS.md` §2.4。
