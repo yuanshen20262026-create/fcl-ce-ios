@@ -222,8 +222,8 @@ jobs:
                       renderers_bytes += os.path.getsize(p)
           manifest = {
               "schemaVersion": 1,
-              "release": "v0.3.7-R2.3",
-              "note": "R1 完成 12 项资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；R2.2 图形桥接入第一方 JNI 桥（7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测、JVM 内 native→Java 输入回环自检）；R2.3 常驻 JVM 基础设施 + Amethyst 原生桥 libfclceamethyst.dylib + CAMetalLayer/EGL 上下文真实自检代码路径已接入（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib），均未真机验证；未启动游戏、未注入游戏输入，本版仍不能进游戏。",
+              "release": "v0.3.7-R3",
+              "note": "R1 完成 12 项资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；R2.2 图形桥接入第一方 JNI 桥（7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测、JVM 内 native→Java 输入回环自检）；R2.3 常驻 JVM 基础设施 + Amethyst 原生桥 libfclceamethyst.dylib + CAMetalLayer/EGL 上下文真实自检代码路径已接入（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib）；R3 补齐 patched Java 启动器/GLFW jar、AME_HOME/GAME_DIR/0600 账户文件与软链、Caciocavallo 预检、Swift 输入桥全链路与游戏启动 UI。全部代码就绪、未真机验证，本版仍不能进游戏。",
               "assets": entries,
               "renderersTotal": {"fileCount": renderers_files, "totalBytes": renderers_bytes},
               "firstPartyBridge": {
@@ -255,6 +255,21 @@ jobs:
                   "renderer": "libgl4es_114.dylib",
                   "eglSelfCheckSymbol": "fclce_amethyst_egl_selftest",
                   "note": "R2.3 代码就绪、未真机验证，本版仍不能进游戏"
+              },
+              "nativeBridge": {
+                  "jdk": "Temurin 8 (class major 52)",
+                  "mainClass": "net.kdt.pojavlaunch.PojavLauncher",
+                  "appArgs": ["<username>", "<versionId>"],
+                  "glfwJar": "bridge/fclce-pojav-glfw.jar",
+                  "launcherJar": "bridge/fclce-pojav-launcher.jar",
+                  "patchJnaAgent": "bridge/patchjna_agent.jar",
+                  "awtXawt": "bridge/libawt_xawt.dylib",
+                  "caciocavallo": ["bridge/libs_caciocavallo", "bridge/libs_caciocavallo17"],
+                  "classpathOrder": "bridge/fclce-pojav-glfw.jar:bridge/fclce-pojav-launcher.jar:<version jars>",
+                  "env": {"AME_HOME": "Application Support/FCL-CE", "GAME_DIR": "Application Support/FCL-CE/.minecraft"},
+                  "renderer": "libgl4es_114.dylib",
+                  "jniContract": "CallbackBridge.nativeClipboard (ILjava/lang/String;)Ljava/lang/String; / nativeSetGrabbing (ZFF)V / nativeIsGrabbing ()Z + patched GLFW RegisterNatives",
+                  "note": "R3 完整进游戏代码链路已就绪、未真机验证，本版仍不能进游戏"
               },
           }
           with open(os.path.join(runtime_dir, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
@@ -342,6 +357,45 @@ jobs:
             runtime-build/runtime/bridge/libfclceamethyst.dylib
           echo "OK  libfclceamethyst.dylib 编译与导出符号自检通过；未真机验证，本版仍不能进游戏"
 
+      # v0.3.7 R3 / T04：macOS 15 runner 默认无 JDK 8，而 PojavLauncher.java 引用
+      # sun.font.FontUtilities / com.apple.eawt.Application，必须用 Temurin 8 编译。
+      - name: Setup JDK 8 for patched Java launchers (R3)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Build patched Java launchers (R3)
+        run: |
+          set -euo pipefail
+          bash Tools/native-bridge/scripts/build-java-bridge.sh \
+            native-bridge/amethyst/JavaApp \
+            runtime-build/runtime/bridge
+          # 独立复核 class major 52 与 JNI 描述符（脚本内已做全量校验，此处二次确认产物）。
+          mkdir -p build/java-verify
+          (cd build/java-verify && jar -xf "$GITHUB_WORKSPACE/runtime-build/runtime/bridge/fclce-pojav-glfw.jar" \
+            org/lwjgl/glfw/GLFW.class org/lwjgl/glfw/CallbackBridge.class)
+          (cd build/java-verify && jar -xf "$GITHUB_WORKSPACE/runtime-build/runtime/bridge/fclce-pojav-launcher.jar" \
+            net/kdt/pojavlaunch/PojavLauncher.class)
+          for cls in org/lwjgl/glfw/GLFW.class org/lwjgl/glfw/CallbackBridge.class net/kdt/pojavlaunch/PojavLauncher.class; do
+            javap -verbose -cp build/java-verify "${cls%.class}" | grep -q "major version: 52"
+          done
+          javap -s -p -cp build/java-verify org.lwjgl.glfw.CallbackBridge > build/java-verify/callback.txt
+          grep -Fq "(ILjava/lang/String;)Ljava/lang/String;" build/java-verify/callback.txt
+          grep -Fq "(ZFF)V" build/java-verify/callback.txt
+          grep -Fq "()Z" build/java-verify/callback.txt
+          # libawt_xawt.dylib 由脚本用 iOS SDK 从 xawt_fake.m 编译，拷入 4 套 JRE lib/ 供 Caciocavallo AWT 加载。
+          AWT_DYLIB="runtime-build/runtime/bridge/libawt_xawt.dylib"
+          if [ ! -s "$AWT_DYLIB" ]; then
+            echo "错误：缺少 libawt_xawt.dylib"
+            exit 1
+          fi
+          nm -gU "$AWT_DYLIB" | grep -q "_Java_java_awt_AWTEvent_initIDs$"
+          for jre in java-8-openjdk java-17-openjdk java-21-openjdk java-25-openjdk; do
+            cp "$AWT_DYLIB" "runtime-build/runtime/java_runtimes/${jre}/lib/libawt_xawt.dylib"
+          done
+          echo "OK  patched Java launchers / GLFW jar / xawt_fake AWT 桩与 major 52 / JNI 契约校验通过；未真机验证，本版仍不能进游戏"
+
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
 
@@ -389,7 +443,8 @@ jobs:
 
           # 注入内置运行时资产（R1：JRE + 渲染库 + LWJGL + 许可文本 + manifest；
           # R2.2：第一方 JNI 桥 bridge/libfclcebridge.dylib；
-          # R2.3：Amethyst 原生桥 bridge/libfclceamethyst.dylib 与 licenses/AMETHYST-GPL-3.0.txt）
+          # R2.3：Amethyst 原生桥 bridge/libfclceamethyst.dylib 与 licenses/AMETHYST-GPL-3.0.txt；
+          # R3：bridge/fclce-pojav-glfw.jar、fclce-pojav-launcher.jar、patchjna_agent.jar、libs_caciocavallo*）
           if [ ! -d runtime-build/runtime ]; then
             echo "错误：runtime-build/runtime 不存在，运行时资产下载步骤可能失败"
             exit 1
@@ -659,6 +714,7 @@ jobs:
           fi
           nm -gU "$AMETHYST_LIB" > build/amethyst_bridge_exports_payload.txt
           for sym in _JNI_OnLoad _pojavInit _pojavInitOpenGL _pojavCreateContext \
+                     _pojavGetCurrentContext _pojavSetWindowHint \
                      _pojavMakeCurrent _pojavSwapBuffers _pojavSwapInterval _pojavTerminate \
                      _pojavPumpEvents _pojavRewindEvents \
                      _Java_org_lwjgl_glfw_CallbackBridge_nativeClipboard \
@@ -680,7 +736,7 @@ jobs:
                      _fclce_unregister_surface _fclce_set_surface_size \
                      _fclce_amethyst_input_key _fclce_amethyst_input_mouse \
                      _fclce_amethyst_input_scroll _fclce_amethyst_input_size \
-                     _fclce_amethyst_egl_selftest; do
+                     _fclce_amethyst_input_cursor _fclce_amethyst_egl_selftest; do
             if ! grep -q "${sym}$" build/amethyst_bridge_exports_payload.txt; then
               echo "错误：libfclceamethyst.dylib 缺少导出符号 ${sym}"
               cat build/amethyst_bridge_exports_payload.txt
@@ -709,6 +765,73 @@ jobs:
             exit 1
           fi
           echo "OK  libfclceamethyst.dylib 存在，${AMETHYST_SIZE} 字节，架构 [${AMETHYST_ARCHS}]，导出符号/无 libglfw 依赖/rpath/GPL-3.0 全文齐全"
+
+          echo "=== patched Java 启动器 jar 校验（v0.3.7 R3） ==="
+          for jar_rel in bridge/fclce-pojav-glfw.jar bridge/fclce-pojav-launcher.jar bridge/patchjna_agent.jar; do
+            jar_path="$RT/$jar_rel"
+            if [ ! -f "$jar_path" ]; then
+              echo "错误：缺少 $jar_rel"
+              exit 1
+            fi
+            if [ "$(stat -f%z "$jar_path" 2>/dev/null || echo 0)" -le 0 ]; then
+              echo "错误：$jar_rel 为空"
+              exit 1
+            fi
+            echo "OK  $jar_rel 存在，$(wc -c < "$jar_path" | tr -d ' ') 字节"
+          done
+          for cacio_dir in bridge/libs_caciocavallo bridge/libs_caciocavallo17; do
+            if [ -z "$(find "$RT/$cacio_dir" -maxdepth 1 -type f -name '*.jar' -print -quit 2>/dev/null)" ]; then
+              echo "错误：缺少 $cacio_dir/*.jar"
+              exit 1
+            fi
+          done
+          for awt_rel in bridge/libawt_xawt.dylib java_runtimes/java-8-openjdk/lib/libawt_xawt.dylib \
+                         java_runtimes/java-17-openjdk/lib/libawt_xawt.dylib \
+                         java_runtimes/java-21-openjdk/lib/libawt_xawt.dylib \
+                         java_runtimes/java-25-openjdk/lib/libawt_xawt.dylib; do
+            if [ ! -s "$RT/$awt_rel" ]; then
+              echo "错误：缺少或为空 $awt_rel"
+              exit 1
+            fi
+          done
+          mkdir -p build/payload-java-verify
+          (cd build/payload-java-verify && jar -xf "$RT/bridge/fclce-pojav-glfw.jar" \
+            org/lwjgl/glfw/GLFW.class org/lwjgl/glfw/CallbackBridge.class)
+          (cd build/payload-java-verify && jar -xf "$RT/bridge/fclce-pojav-launcher.jar" \
+            net/kdt/pojavlaunch/PojavLauncher.class net/kdt/pojavlaunch/PojavClassLoader.class \
+            fclce/launch/FclLaunchConfig.class)
+          for cls in org/lwjgl/glfw/GLFW.class org/lwjgl/glfw/CallbackBridge.class \
+                     net/kdt/pojavlaunch/PojavLauncher.class net/kdt/pojavlaunch/PojavClassLoader.class \
+                     fclce/launch/FclLaunchConfig.class; do
+            if [ ! -s "build/payload-java-verify/$cls" ]; then
+              echo "错误：jar 内缺少或为空 $cls"
+              exit 1
+            fi
+            javap -verbose -cp build/payload-java-verify "${cls%.class}" > build/payload-java-verify/verbose.txt
+            if ! grep -q "major version: 52" build/payload-java-verify/verbose.txt; then
+              echo "错误：$cls 不是 major 52（JDK 8）"
+              exit 1
+            fi
+          done
+          javap -s -p -cp build/payload-java-verify org.lwjgl.glfw.CallbackBridge > build/payload-java-verify/callback.txt
+          for sig in "(ILjava/lang/String;)Ljava/lang/String;" "(ZFF)V" "()Z"; do
+            if ! grep -Fq "$sig" build/payload-java-verify/callback.txt; then
+              echo "错误：CallbackBridge JNI 描述符缺失 $sig"
+              exit 1
+            fi
+          done
+          python3 - "$RT/runtime-manifest.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              m = json.load(fh)
+          nb = m.get("nativeBridge")
+          if not nb or nb.get("mainClass") != "net.kdt.pojavlaunch.PojavLauncher":
+              raise SystemExit("错误：runtime-manifest.json 缺少 nativeBridge 主类契约")
+          if nb.get("glfwJar") != "bridge/fclce-pojav-glfw.jar" or nb.get("launcherJar") != "bridge/fclce-pojav-launcher.jar":
+              raise SystemExit("错误：runtime-manifest.json nativeBridge jar 路径不一致")
+          print("OK  runtime-manifest.json nativeBridge 段完整")
+          PY
+          echo "OK  patched GLFW / PojavLauncher jar、PojavLauncher.class、major 52、CallbackBridge JNI 描述符与 manifest.nativeBridge 齐全"
 
           echo "=== 图形桥自检 Java 类校验（v0.3.6 R2.2） ==="
           for rel in fclce/bridge/NativeBridge.class fclce/bridge/InputSink.class fclce/bridge/GraphicsBridgeProbe.class; do
@@ -749,7 +872,7 @@ jobs:
           echo "Runtime 总文件数：${TOTAL_FILES}"
           echo "Runtime 解压大小：${RUNTIME_SIZE}"
           echo "IPA（Payload）大小：${IPA_SIZE}"
-          echo "注意：v0.3.7 R2.3 常驻 JVM 基础设施 + Amethyst 原生桥 + CAMetalLayer/EGL 上下文真实自检代码路径已就绪（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib）；均未真机验证，未启动游戏、未注入游戏输入，本版仍不能进游戏。"
+          echo "注意：v0.3.7 R3 常驻 JVM + Amethyst 原生桥 + patched Java 启动器/GLFW jar + AME_HOME/GAME_DIR/0600 账户协同 + Swift 输入桥与游戏启动 UI 代码路径已就绪（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib）；未真机验证，本版仍不能进游戏。"
 
       - name: List export result
         run: ls -la build/ipa

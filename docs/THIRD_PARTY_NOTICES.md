@@ -108,3 +108,21 @@
 - **移植来源与署名**：`Tools/native-bridge/src/fclce_*.m` 移植自 Amethyst-iOS `Natives/{JavaLauncher.m,egl_bridge.m,input_bridge_v3.m,ios_uikit_bridge.m,main_hook.m}` 与 `Natives/ctxbridges/gl_bridge.m`，头/辅助源码原样随包存于 `Tools/native-bridge/include/amethyst/`（保留上游版权头与 Khronos EGL / GLFW / GL4ES 等各自许可说明）；每个移植文件头部标注 commit 与修改点，衍生代码按 GPL-3.0 开源。Amethyst README 声明基于 `zhuowei/Boardwalk`（Apache-2.0），为 PojavLauncher 的 iOS 移植；PojavLauncher（LGPL-3.0）署名与 Boardwalk（Apache-2.0）声明在 R3 编译 `JavaApp/src/**` 时随 Java 源码继续保留。
 - **fishhook 说明**：上游 `Natives/external/fishhook/` 为 git submodule，固定 commit 归档中为空；R2.3 `fclce_hook_min.m` 使用第一方 `Tools/native-bridge/src/fclce_fishhook.c`（BSD-3-Clause，fishhook 兼容 Mach-O 重绑定最小实现），保留 BSD-3-Clause 声明与来源说明。
 - **许可风险不变**：新增 Amethyst GPL-3.0 与既有 OpenJDK `libjvm.dylib` GPL-2.0-only 与本项目 GPL-3.0 的兼容风险、GPLv2 §3 源码/要约待办、仅侧载 + JIT 等结论**均不改变**；律师书面复核前不得对外发布或商用。12 项既有资产 SHA-256 未变；**未真机验证，本版仍不能进游戏**。
+
+## 变更记录：v0.3.7 R3（T04–T05，仅末尾追加，不改写上文历史段）
+
+本轮 CI 步骤 `Build patched Java launchers (R3)` 用 Temurin 8 编译 pinned commit `f98c4133c72d39e06ceac42b57cc4477c52105fc` 的 `JavaApp/src/**`，产出 `Runtime/bridge/fclce-pojav-glfw.jar`、`fclce-pojav-launcher.jar`、`patchjna_agent.jar` 与 `libs_caciocavallo{,17}/`，全部随 IPA 附带并保留上游版权头与许可声明。第一方 R3 补丁仅调整 JNI 签名对齐与移除 iOS 不存在的 `AmethystAccountJNI`/`AngelAuraAmethyst` 加载，补丁点已在 `Tools/native-bridge/scripts/build-java-bridge.sh` 中逐项注明，衍生部分按 GPL-3.0 开源；**未真机验证，本版仍不能进游戏**。
+
+| 组件 | 版本 / 来源 | 许可证 | 署名与合规动作 |
+|---|---|---|---|
+| **Amethyst-iOS** | `AngelAuraMC/Amethyst-iOS` @ `f98c4133c72d39e06ceac42b57cc4477c52105fc` | **GPL-3.0** | 归档 SHA-256 `b8cdd0bb8b541b3baf87b86f36a5cd9b8634455c512b80fd525696d8f2ffde5b`；`LICENSE` 35,156 B 随 IPA `Runtime/licenses/AMETHYST-GPL-3.0.txt` 附带；Java 源码与原生桥衍生代码按 GPL-3.0，保留每个移植文件版权头与修改点说明 |
+| **PojavLauncher** | `PojavLauncherTeam/PojavLauncher`（经 Amethyst `JavaApp/src/launcher/**` 引入） | **LGPL-3.0** | 保留 PojavLauncherTeam 版权与 LGPL-3.0 声明；`net.kdt.pojavlaunch.*` 以 jar 形态随包，保持可替换性；`PojavClassLoader` / `Tools` / `MinecraftAccount` / `UIKit` 的第一方补丁见 `build-java-bridge.sh` |
+| **Boardwalk** | `zhuowei/Boardwalk`（Amethyst README 声明的上游基础） | **Apache-2.0** | 保留 Apache-2.0 全文、NOTICE 与专利条款（`docs/runtime-assets/Apache-2.0.txt` 已落盘） |
+| **LWJGL3 / lwjglx** | LWJGL 3.3.3 / 3.3.6 / 3.4.1（`JavaApp/libs/lwjgl/*.jar`，含 `lwjgl-lwjglx.jar` 与 patched `org.lwjgl.glfw.*`） | **BSD-3-Clause** | 保留 LWJGL 版权、条件列表与非背书声明（`docs/runtime-assets/LWJGL-BSD-3-Clause.txt`）；patched `GLFW.java` / `CallbackBridge.java` 修改点见 `build-java-bridge.sh` |
+| **Caciocavallo** | `JavaApp/libs/caciocavallo/*.jar`（Java 8）与 `libs/caciocavallo17/*.jar`（Java 17+） | **GPL-2.0**（随 OpenJDK AWT 栈） | 保留 GPL-2.0 全文与上游署名；与 GPL-3.0 的兼容风险并入 OpenJDK `libjvm.dylib` 同一律师复核项；`libawt_xawt.dylib` 仅做存在性预检 |
+| **Gson** | `JavaApp/libs/others/gson-2.13.1.jar` | **Apache-2.0** | 保留 Google Gson 版权与 Apache-2.0 声明（`docs/runtime-assets/Apache-2.0.txt`） |
+| **JSR-305** | `JavaApp/libs/others/jsr305.jar` | **BSD-3-Clause** | 保留 `javax.annotation` 上游版权与免责声明 |
+| **Arc DNS Injector** | `JavaApp/libs/others/arc_dns_injector.jar`（`git.artdeell.arcdns`） | 见 jar 内上游许可声明（Java agent） | 保留原作者 `artdeell` 署名与包内许可；随 `fclce-pojav-launcher.jar` 打包 |
+| **fishhook** | 第一方 BSD-3-Clause 兼容实现 `Tools/native-bridge/src/fclce_fishhook.c`（上游 submodule 归档为空） | **BSD-3-Clause** | 保留 Facebook BSD-3 声明与来源说明（见 R2.3 变更记录） |
+
+> 法务状态不变：新增 Amethyst GPL-3.0 / Caciocavallo GPL-2.0 与 OpenJDK `libjvm.dylib` GPL-2.0-only 的兼容风险、GPLv2 §3 源码等价访问 / ≥3 年书面要约义务**均未消除**；律师书面复核前不得对外发布或商用；仅侧载 + JIT；**未真机验证，本版仍不能进游戏**。

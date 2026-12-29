@@ -566,3 +566,26 @@ SHA-256 `b9d2291b8577c524b030f58e150614b36c2e99960012433c35f60c1789adbe38`；安
 - **协议端到端**：`Tools/protocol-test/mock_relay.py` 本地模拟中继（控制/数据/游戏三个本地端口）+ `Tools/protocol-test/main.swift` 驱动 `HongshiTunnelEngine` 真实 TCP 握手与转发；**这验证的是协议实现与本地回环行为，不等同于公网节点现场连通或真实 Minecraft 客户端加入**（仍待真机）。
 - **真机未验证（R2.2 新增项）**：第一方 JNI 桥 dylib 能否在真机侧载环境下被 `System.load`、7 个渲染库在 iOS 上 `dlopen` 是否成功（含 `@rpath` 依赖解析）、MetalANGLE 的 `eglGetDisplay(EGL_DEFAULT_DISPLAY)` / `eglInitialize` 是否能在无窗口环境下成功、`AttachCurrentThread` 后的事件回环是否稳定，**全部未在真机验证**；LWJGL `libglfw` 等为 macOS 构建、iOS 不可加载，GLFW 窗口路径待后续。
 - **真机未验证**：运行时（JVM/Metal/JIT/输入注入）、真实公网红石中继节点连通与 Minecraft 客户端加入、真实陶瓦 iOS 特供互通（两台真机）、ZIP `deflate` 与 `level.dat` gzip 的 `COMPRESSION_ZLIB` inflate 兼容性、真实网络认证/下载链路、`UIActivityViewController` 在 iPad 的 popover 表现，均需真机验证，本清单不视为已完成。
+
+---
+
+## 19. v0.3.7 R3（T04–T05：patched Java 启动器 / `.minecraft` 协同 / 输入桥全链路 / 游戏启动 UI）变更记录（仅末尾追加）
+
+| 组件 | 文件 / 落点 | 状态 | 验证与诚实边界 |
+|---|---|---|---|
+| patched Java 启动器与 GLFW | `Tools/native-bridge/scripts/build-java-bridge.sh`、`Tools/native-bridge/java/fclce/launch/FclLaunchConfig.java`、`Tools/native-bridge/scripts/fetch-amethyst.sh` | 🟡 代码就绪、**未真机验证** | CI `Setup JDK 8 for patched Java launchers (R3)` + `Build patched Java launchers (R3)` 用 Temurin 8 `javac -source 8 -target 8 -XDignore.symbol.file` 产出 `fclce-pojav-glfw.jar` / `fclce-pojav-launcher.jar` / `patchjna_agent.jar` / `libs_caciocavallo{,17}/`，无空 class、major 52、`javap -s` 校验 `CallbackBridge.nativeClipboard (ILjava/lang/String;)Ljava/lang/String;`、`nativeSetGrabbing (ZFF)V`、`nativeIsGrabbing ()Z` 与 C 侧 `JNIEXPORT` 一一对应；第一方补丁同步修正 patched `GLFW.java` 调用点与移除 `AmethystAccountJNI`/`AngelAuraAmethyst` 加载 |
+| `.minecraft` / 账户 / 启动参数协同 | `Runtime/MinecraftDirectoryLayout.swift`（R3 扩展）、`Core/Services/LaunchService.swift`、`Core/Services/AuthService.swift`、`Core/Models/Account.swift` | 🟡 代码就绪、**未真机验证** | `AME_HOME=Paths.applicationSupportRoot`、`GAME_DIR=AME_HOME/.minecraft` 与 `MinecraftDirectoryLayout.defaultLayout` 一致；`AME_HOME/Library/Application Support/minecraft` 软链、`AME_HOME/accounts/<username>.json`（0600，匹配 `MinecraftAccount.load` 且省略 xuid）、Caciocavallo 预检、`assembleNativeArgs` 含 `-Dorg.lwjgl.opengl.libname=libgl4es_114.dylib`、`-Djava.system.class.loader=net.kdt.pojavlaunch.PojavClassLoader` 与 `-cp` 前置两个 patched jar；token 仅注入账户文件/JVM 参数，绝不进日志与预览 |
+| 输入桥全链路 | `Runtime/GameSurfaceInputController.swift`（新）、`Runtime/KeycodeMap.swift`（修大小写 + 补 GLFW 键码）、`Runtime/InputBridge.swift`（新增 `attachGameInputSink`，保留 `injectionEnabled=false` 旧契约） | 🟡 代码就绪、**未真机验证** | `InputEvent` → `GameSurfaceInputController` → `NativeSurfaceRegistry.fclce_amethyst_input_*` → `CallbackBridge_nativeSend*` → `GLFW_invoke_*` → Minecraft 输入队列；`KeycodeMap.glfwCode(for:)` 同时支持 camelCase 与大小写无关匹配；主线程串行回调 |
+| 游戏启动 UI 与运行时桥接 | `Features/Game/GameSurfaceView.swift`、`Runtime/RuntimeBridge.swift`、`Features/Launch/LaunchView.swift` | 🟡 代码就绪、**未真机验证** | 游戏页承载 `GameSurfaceHostingView(.nativeBridgeGame)` + 虚拟摇杆/触控/快捷键/退出按钮；`RuntimeBridge.startGame` 与 `start(command:environment:)` 走 `JliGameLauncher` 常驻 JLI → `PojavLauncher.main`，前置校验失败如实返回错误与脱敏日志；`RuntimeBridge.status()` 仍 `.notIntegrated`、`isGameRuntimeReady()` 仍 false，能力位不升 `.verifiedOnDevice` |
+| CI 与许可 | `.github/workflows/build-ios.yml`、`docs/THIRD_PARTY_NOTICES.md`、`docs/RUNTIME_ASSETS.md`、`docs/NATIVE_BRIDGE_PORT_PLAN.md` | ✅ 工作流与文档已改，**未在云端跑过** | 打包把 jar 放入 `$APP/Runtime/bridge/`；manifest 增 `nativeBridge` 段；载荷校验新 jar、`libfclceamethyst.dylib` 与导出符号、`PojavLauncher.class`、major 52；版本号仍 `0.3.7/39`；许可末尾追加 Amethyst/PojavLauncher/Boardwalk/Caciocavallo/LWJGL3/lwjglx 等署名，历史段未改 |
+| 断言与统计 | 全仓 | **不变** | 纯函数断言仍 **206**（`UIScale` 11 + `PortingSelfCheck` 195，203 个 `check(` 调用点含 8 个失败兜底分支）；功能统计仍 151 项 = ✅76 / 🟡57 / ⚠️13 / ❌5，R3 不把任何 ⚠️/🟡 升为 ✅ |
+
+> **真机门禁（引用方案 §6.3，本轮不代执行）**：先过 R2.3 门禁（侧载 + JIT、`FCLCE_EGL_SELFTEST_OK` 且 `gl_version`/`gl_renderer` 非空、JVM 常驻且日志脱敏），再过 R3 门禁 4–8（导入 `.minecraft` 与账户、MC ≤1.16.5 + Java 8 + GL4ES 出现主菜单/世界、`eglSwapBuffers` 持续成帧、摇杆/破坏放置/快捷键生效、退出与后台恢复不崩溃且无未脱敏凭据）。**只有 4–8 全部通过，才允许把 `RuntimeBridge` 能力位与文档由「未真机验证、本版仍不能进游戏」升级为「该设备已验证可进游戏」**。当前所有新文案均诚实标注「未真机验证、不能进游戏」，律师书面复核前不得对外发布或商用。
+
+### QA Round 1 修复补记（v0.3.7 R3，仅末尾追加）
+
+| 项 | 修复 | 口径 |
+|---|---|---|
+| P1×2 | `GameSurfaceView.swift` `Task { await RuntimeBridge.shared.stop() }`；`RuntimeBridge.swift` `switch result` 避免 `Result.map ??` | 消除 Swift 5.9 必然编译错误 |
+| P2×4 | 从 `xawt_fake.m` 编 `libawt_xawt.dylib` 并拷入 4 套 JRE `lib/`；退出按钮文案如实说明仅协作式停止常驻 JVM；`-Djava.library.path` 按 `-D<key>=` 覆盖避免重复；悬空软链按 `attributesOfItem(.symbolicLink)` 判定并补建 `.minecraft` | **未真机验证、本版仍不能进游戏** |
+| P3×7 | `pojav*` 与 C 定义双向校验；`GLFW.java` 静态块同步 `System.loadLibrary("fclceamethyst")`；`KeycodeMap` 340..347 修饰键与 `glfw_keycodes.h`/patched `GLFW.java` 对齐；0600 直接 `open+fchmod` 写入；载荷补 `_fclce_amethyst_input_cursor` 等符号；`${JAVAC}`；§6.3 门禁 5 记录 Java 8 `-Djava.system.class.loader` 与 `libawt_xawt.dylib` 待真机确认 | 断言仍 **206**（203 `check(`）、版本仍 `0.3.7/39`、能力位不变 |

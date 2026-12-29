@@ -352,3 +352,17 @@ javap -verbose Resources/JliSelfCheck/fclce/bridge/GraphicsBridgeProbe.class | g
 - **移植来源与许可**：原生桥移植自 Amethyst-iOS `f98c4133c72d39e06ceac42b57cc4477c52105fc`（GPL-3.0，归档 SHA-256 `b8cdd0bb8b541b3baf87b86f36a5cd9b8634455c512b80fd525696d8f2ffde5b`），上游版权头与许可全文保留；上游 `fishhook` submodule 在归档中为空，改由第一方 BSD-3-Clause `fclce_fishhook.c` 提供最小重绑定。EGL/GL 链指向随包 `libEGL.framework/libEGL` + `libGLESv2.framework/libGLESv2` + `libgl4es_114.dylib`，`org.lwjgl.opengl.libname=libgl4es_114.dylib`；patched `GLFW.java` + `RegisterNatives` 绕开 macOS `libglfw.dylib`。
 - **断言与 Mach-O 口径**：本轮**不新增**纯函数断言，成功路径总数仍为 **206**（`UIScale` 11 + `PortingSelfCheck` 195，203 个 `check(` 调用点含 8 个失败兜底分支），历史口径 175 / 186 仅留档；Runtime Mach-O 预期由 171 增至 **172**（+`libfclceamethyst.dylib`），沿用打印实际值、不硬编码断言、最低门槛 `>= 172` 的口径。
 - **诚实边界**：R2.3 仅完成常驻 JVM 基础设施 + 真实 `eglCreateWindowSurface(CAMetalLayer)`/`eglCreateContext`/`glGetString` 自检代码路径，`RuntimeBridge.status()` 仍 `.notIntegrated`、`isGameRuntimeReady()` 仍 false，所有不可用原因与文案仍写明「未真机验证、本版仍不能进游戏」；Gate 1–3 法务待办与风险状态不变。
+
+## 变更记录：v0.3.7 R3（T04–T05，仅末尾追加，不改写上文历史段）
+
+- **版本号与 12 项资产**：`App/Info.plist` 仍为 `0.3.7/39`；12 项既有资产与 SHA-256 **完全未变**；CI `Fetch embedded runtime assets (pinned SHA-256)` 步骤未改。
+- **新增 patched Java 产物**：新增 `Setup JDK 8 for patched Java launchers (R3)`（Temurin 8）与 `Build patched Java launchers (R3)` 步骤，脚本 `Tools/native-bridge/scripts/build-java-bridge.sh` 产出 `Runtime/bridge/fclce-pojav-glfw.jar`、`fclce-pojav-launcher.jar`、`patchjna_agent.jar`、`libs_caciocavallo/*.jar`、`libs_caciocavallo17/*.jar`；`runtime-manifest.json` `release` 改 `v0.3.7-R3` 并新增 `nativeBridge` 段（主类 `net.kdt.pojavlaunch.PojavLauncher`、参数 `<username> <versionId>`、-cp 前置两个 patched jar、AME_HOME/GAME_DIR、JNI 契约摘要）。`fetch-amethyst.sh` 同步按需抽取 `JavaApp/libs/**/*.jar`。
+- **打包后校验**：`Verify embedded runtime in IPA payload` 新增新 jar 存在/非空、`PojavLauncher.class`/`PojavClassLoader.class`/`GLFW.class`/`CallbackBridge.class`/`FclLaunchConfig.class`、`javap -verbose` major 52、`javap -s` CallbackBridge JNI 描述符、`manifest.nativeBridge` 段校验；原有 10 个 R2.2 导出符号与 R2.3 `libfclceamethyst.dylib` 符号/无 libglfw/rpath/GPL 全文校验保持不变。
+- **断言与 Mach-O 口径**：本轮**不新增**纯函数断言，成功路径总数仍为 **206**（`UIScale` 11 + `PortingSelfCheck` 195，203 个 `check(` 调用点含 8 个失败兜底分支）；Runtime Mach-O 下限仍 `>= 172`（jar 与 java class 不计入 Mach-O），打印实际值不硬编码。
+- **诚实边界**：R3 完整启动链与输入链代码就绪，**未真机验证、本版仍不能进游戏**；须先过 `docs/NATIVE_BRIDGE_PORT_PLAN.md` §6.3 R2.3/R3 真机门禁后才允许升级 `RuntimeBridge` 能力位与文案；许可署名见 `docs/THIRD_PARTY_NOTICES.md` R3 末尾追加段，Gate 1–3 法务状态不变。
+
+## QA Round 1 修复补记（v0.3.7 R3，仅末尾追加）
+
+- `Build patched Java launchers (R3)` 增编 `libawt_xawt.dylib`（上游 `xawt_fake.m`，`-install_name @rpath/libawt_xawt.dylib`），落 `Runtime/bridge/libawt_xawt.dylib` 并拷入 4 套 JRE `lib/`；manifest `nativeBridge.awtXawt` 与载荷校验同步记录；Runtime Mach-O 预期由 172 增至 **177**（1 bridge + 4 JRE lib），沿用打印实际值、不硬编码断言、下限 `>= 172` 的口径；12 项既有资产 SHA-256 与 206 断言（203 `check(`）不变。
+- `Verify embedded runtime in IPA payload` 的 Amethyst 符号清单补 `_fclce_amethyst_input_cursor`、`_pojavSetWindowHint`、`_pojavGetCurrentContext`；新增 `libawt_xawt.dylib` 存在性检查；`build-java-bridge.sh` 校验 `pojav*` 符号与 C 定义双向对齐。
+- **未真机验证、本版仍不能进游戏**，Gate 1–3 法务待办与风险状态不变。

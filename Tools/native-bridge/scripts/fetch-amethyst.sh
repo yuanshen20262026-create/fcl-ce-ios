@@ -129,13 +129,19 @@ else
       echo "警告：归档缺少上游文件 $rel（继续，不伪造存在）"
     fi
   done
-  # R3 Java 源码全部按需抽取（仅 .java 与 Makefile，不含 jars / 资源）。
-  (cd "$STAGE" && find JavaApp/src -type f -name '*.java' -print0) |
+  # R3 Java 源码全部按需抽取（.java 与 patchjna_agent.txt）。
+  (cd "$STAGE" && find JavaApp/src -type f \( -name '*.java' -o -name 'patchjna_agent.txt' \) -print0) |
     while IFS= read -r -d '' rel; do
       mkdir -p "$EXTRACT_ROOT/$(dirname "$rel")"
       cp "$STAGE/$rel" "$EXTRACT_ROOT/$rel"
     done
-  echo "已按需抽取 ${#KEEP_FILES[@]} 项原生/许可文件 + Java 源码到 ${EXTRACT_ROOT}"
+  # R3/T04：build-java-bridge.sh 需要 JavaApp/libs 下 lwjgl / others / caciocavallo* jars。
+  (cd "$STAGE" && find JavaApp/libs -type f -name '*.jar' -print0) |
+    while IFS= read -r -d '' rel; do
+      mkdir -p "$EXTRACT_ROOT/$(dirname "$rel")"
+      cp "$STAGE/$rel" "$EXTRACT_ROOT/$rel"
+    done
+  echo "已按需抽取 ${#KEEP_FILES[@]} 项原生/许可文件 + Java 源码与依赖 jar 到 ${EXTRACT_ROOT}"
 fi
 
 # 3) 校验 GPL-3.0 LICENSE 大小并落盘到 IPA 许可目录。

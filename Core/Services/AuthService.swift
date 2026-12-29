@@ -101,6 +101,20 @@ final class AuthService: NSObject {
             suggestion: "请重新登录以刷新账户凭据"
         ))
     }
+
+    /// 构造 Amethyst `MinecraftAccount.load` 可识别的账户载荷（R3 / T04）。
+    /// 真实 token 仅从 Keychain / AccountStore 读取并注入 0600 账户文件与启动参数，
+    /// 绝不写入任何日志、预览命令行或 Crash 报告；未真机验证，本版仍不能进游戏。
+    func amethystPayload(for account: Account, accountStore: AccountStore) -> AmethystAccountPayload {
+        let token = accountStore.tokenFor(id: account.identifier)
+        let clientToken = account.kind == .offline ? "0" : account.identifier
+        return AmethystAccountPayload(
+            username: account.amethystAccountName,
+            profileId: account.amethystProfileId,
+            accessToken: token.isEmpty ? "0" : token,
+            clientToken: clientToken
+        )
+    }
 }
 
 extension AuthService: ASWebAuthenticationPresentationContextProviding {

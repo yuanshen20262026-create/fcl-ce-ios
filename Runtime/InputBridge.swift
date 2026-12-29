@@ -106,6 +106,17 @@ final class InputBridge {
         return KeycodeMap.shared.glfwCode(for: symbol)
     }
 
+    /// R3/T05：把游戏输入控制器挂接到事件分发管线（仅游戏态显式调用）。
+    /// 既有 `forwardingContract()` / `map(_:)` 的 `injectionEnabled=false` 契约保持不变；
+    /// 返回 `ListenerID` 供 `removeListener` 注销，闭包弱引用控制器避免循环持有。
+    /// 未真机验证，本版仍不能进游戏。
+    @discardableResult
+    func attachGameInputSink(controller: GameSurfaceInputController) -> ListenerID {
+        return addListener { [weak controller] event in
+            controller?.handle(event)
+        }
+    }
+
     /// M4 输入转发契约（纯映射，未注入游戏）：`injectionEnabled` 恒 false。
     func forwardingContract() -> DisplayInputForwardingContract {
         return DisplayInputForwardingContract(

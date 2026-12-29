@@ -197,6 +197,13 @@
 #define GLFW_KEY_NUMPAD_ADD             334
 #define GLFW_KEY_NUMPAD_ENTER           335
 #define GLFW_KEY_NUMPAD_EQUAL           336
+/* FCL-CE R3 契约固化（P3-3）：本头文件与 patched GLFW.java 的修饰键编号一致
+ * （340=LEFT_SHIFT, 341=LEFT_CONTROL, 342=LEFT_ALT, 343=LEFT_SUPER,
+ *  344=RIGHT_SHIFT, 345=RIGHT_CONTROL, 346=RIGHT_ALT, 347=RIGHT_SUPER），
+ * Swift Runtime/KeycodeMap.swift 亦按此顺序对齐。fclce_input_bridge_v3.m 的
+ * fclce_get_key_modifiers() 仅用本头文件宏推导 C 侧修饰位（340/341/342），
+ * Swift 输入控制器始终显式传入 GLFW_MOD_* 位掩码；本头文件数值保持不变。
+ * 未真机验证，本版仍不能进游戏。 */
 #define GLFW_KEY_LEFT_SHIFT         340
 #define GLFW_KEY_LEFT_CONTROL       341
 #define GLFW_KEY_LEFT_ALT           342

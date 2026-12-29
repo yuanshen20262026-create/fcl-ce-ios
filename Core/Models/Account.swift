@@ -26,4 +26,14 @@ struct Account: Codable, Identifiable, Hashable {
     func tokenIsExpired(reference: Date = Date()) -> Bool {
         tokenExpiresAt <= reference
     }
+
+    /// 作为 Amethyst `AME_HOME/accounts/<username>.json` 文件名的安全玩家名。
+    var amethystAccountName: String {
+        return AmethystAccountPayload.sanitizedUsername(playerName)
+    }
+
+    /// 写入账户文件与 JVM 参数时使用的 profileId（离线账户用零 UUID 兜底）。
+    var amethystProfileId: String {
+        return identifier.isEmpty ? "00000000-0000-0000-0000-000000000000" : identifier
+    }
 }

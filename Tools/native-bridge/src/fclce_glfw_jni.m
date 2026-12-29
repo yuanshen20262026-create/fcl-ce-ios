@@ -6,13 +6,14 @@
  * patched org.lwjgl.glfw.GLFW 的 pojav* / nglfw* / 10 个 nglfwSet*Callback 与
  * glfwGetProcAddress，绕开 macOS libglfw.dylib。
  * 对每个方法先做 GetStaticMethodID 探测，缺失时跳过（不伪造绑定成功）。
- * R3 契约提醒：pinned commit 的 JavaApp/src/lwjgl/org/lwjgl/glfw/GLFW.java 未声明 pojav*
- * native 方法（上游通过 apiGetFunctionAddress(RTLD_DEFAULT, "pojav*") 取 C 函数），
- * 故 R3 必须提供与 RegisterNatives 一致的 patched GLFW.java / CallbackBridge.java
- * （含 nativeClipboard (ILjava/lang/String;)Ljava/lang/String;、nativeSetGrabbing (ZFF)V），
- * 否则将触发 UnsatisfiedLinkError。R2.2 的 libfclcebridge.dylib 与本库各自导出 JNI_OnLoad，
- * 因 RTLD_LOCAL 独立加载无符号冲突，双桥并存仍待真机确认。
- * 未真机验证，本版仍不能进游戏。
+ * R3 契约对齐：pinned commit 的 JavaApp/src/lwjgl/org/lwjgl/glfw/GLFW.java 未声明 pojav*
+ * native 方法（上游通过 apiGetFunctionAddress(RTLD_DEFAULT, "pojav*") 取 C 函数）；
+ * Tools/native-bridge/scripts/build-java-bridge.sh 已在 staging 副本上对齐 patched
+ * CallbackBridge.java（nativeClipboard (ILjava/lang/String;)Ljava/lang/String;、
+ * nativeSetGrabbing (ZFF)V、nativeIsGrabbing ()Z）与 GLFW.java 的调用点，且
+ * nglfwGetCursorPos 描述符与 (JLjava/nio/DoubleBuffer;Ljava/nio/DoubleBuffer;)V 一致。
+ * R2.2 的 libfclcebridge.dylib 与本库各自导出 JNI_OnLoad，因 RTLD_LOCAL 独立加载无符号冲突，
+ * 双桥并存仍待真机确认。未真机验证，本版仍不能进游戏。
  */
 #import <stdio.h>
 #import <stdlib.h>
@@ -100,7 +101,7 @@ int fclce_register_glfw_natives(JNIEnv *env) {
     FCLCE_BIND("pojavPumpEvents", "(J)V", pojavPumpEvents);
     FCLCE_BIND("pojavRewindEvents", "()V", pojavRewindEvents);
     FCLCE_BIND("nglfwSetShowingWindow", "(J)V", Java_org_lwjgl_glfw_GLFW_nglfwSetShowingWindow);
-    FCLCE_BIND("nglfwGetCursorPos", "(JLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)V", Java_org_lwjgl_glfw_GLFW_nglfwGetCursorPos);
+    FCLCE_BIND("nglfwGetCursorPos", "(JLjava/nio/DoubleBuffer;Ljava/nio/DoubleBuffer;)V", Java_org_lwjgl_glfw_GLFW_nglfwGetCursorPos);
     FCLCE_BIND("nglfwGetCursorPosA", "(J[D[D)V", Java_org_lwjgl_glfw_GLFW_nglfwGetCursorPosA);
     FCLCE_BIND("glfwSetCursorPos", "(JDD)V", Java_org_lwjgl_glfw_GLFW_glfwSetCursorPos);
     FCLCE_BIND("glfwGetProcAddress", "(Ljava/lang/CharSequence;)J", fclce_glfw_get_proc_address_jni);

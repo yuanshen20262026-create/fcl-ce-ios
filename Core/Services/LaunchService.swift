@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// M5 命令行预览结果（纯函数产物，不启动任何进程）。
 /// 认证占位符一律 `<REDACTED_AT_LAUNCH>`，绝不写令牌明文；`requiresDeviceVerification` 恒 true。
@@ -30,6 +31,9 @@ final class LaunchService {
     enum LaunchOutcome {
         case runtimeNotIntegrated
         case jitGuidanceRequired(String)
+        /// R3/T05：已进入 JLI_Launch → PojavLauncher.main 真实启动链路；
+        /// 仅表示链路进入，不代表真机跑通（未真机验证，本版仍不能进游戏）。
+        case nativeBridgeLaunchRequested(String)
     }
 
     /// 沙盒原生库目录：与 Paths 各资源目录同级，不改动 Paths.swift。
@@ -286,17 +290,151 @@ final class LaunchService {
         return result
     }
 
-    /// 当前仅预览命令行，不执行任何游戏进程。
+    // MARK: - R3 / T04–T05：.minecraft / 账户 / 原生启动参数协同
+
+    /// 写 `AME_HOME/accounts/<username>.json`（权限 0600）并准备多目录软链（T04）。
+    /// 令牌仅落此文件，绝不写日志；未真机验证，本版仍不能进游戏。
+    @discardableResult
+    func prepareAccountFile(
+        payload: AmethystAccountPayload,
+        layout: MinecraftDirectoryLayout = .defaultLayout
+    ) throws -> URL {
+        try layout.ensureMultiDirSymlink()
+        let url = try layout.writeAccountFile(payload)
+        Logging.structured("R3 Amethyst 账户文件已写入（0600，令牌不进日志）", fields: [
+            "username": payload.username,
+            "path": url.path,
+            "state": "未真机验证，本版仍不能进游戏"
+        ])
+        return url
+    }
+
+    /// 从 AccountStore 读取所选账户并写 0600 账户文件（Keychain token 仅注入，不落日志）。
+    @discardableResult
+    func prepareAccountFile(
+        account: Account,
+        accountStore: AccountStore,
+        layout: MinecraftDirectoryLayout = .defaultLayout
+    ) throws -> URL {
+        let payload = AuthService.shared.amethystPayload(for: account, accountStore: accountStore)
+        return try prepareAccountFile(payload: payload, layout: layout)
+    }
+
+    /// 组装 `JLI_Launch` 的原生参数（T04）：`AME_HOME`/`GAME_DIR`/软链/Caciocavallo 预检/
+    /// `-Dorg.lwjgl.opengl.libname=libgl4es_114.dylib`/classpath 前置两个 patched jar。
+    func assembleNativeArgs(
+        profile: LauncherProfile,
+        options: LaunchOptions,
+        layout: MinecraftDirectoryLayout = .defaultLayout,
+        hasToken: Bool = false
+    ) -> NativeLaunchArguments {
+        let bridgeRoot = Bundle.main.bundleURL
+            .appendingPathComponent("Runtime/bridge", isDirectory: true)
+        let major = BundledJavaMajor(rawValue: options.javaMajorVersion ?? 8) ?? .java8
+        let javaHome = BundledJavaRuntimeCatalog.deploymentPlan(for: major).extractedRoot
+        let cacio = layout.caciocavalloPreflight(
+            bridgeRoot: bridgeRoot,
+            javaHome: javaHome,
+            javaMajor: major.rawValue
+        )
+        let physicalMB = Int(Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576.0)
+        let quarterMB = Int((Double(max(physicalMB, 2048)) * 0.25).rounded())
+        let allocmem = min(options.heapMaximumMB, max(512, quarterMB))
+        // PojavClassLoader 会在 Tools.launchMinecraft 中动态展开版本 jar 与 libraries；
+        // 这里只追加已存在的客户端 jar 作预检，不重复拼完整 -cp 造成两套语义冲突。
+        var versionEntries: [String] = []
+        let clientJar = layout.versionJarURL(profile.minecraftVersion)
+        if FileManager.default.fileExists(atPath: clientJar.path) {
+            versionEntries.append(clientJar.path)
+        }
+        var args = layout.assembleNativeArgs(
+            profileID: profile.identifier,
+            minecraftVersion: profile.minecraftVersion,
+            playerName: "FCLCEPlayer",
+            javaHome: javaHome,
+            bridgeRoot: bridgeRoot,
+            versionClasspath: versionEntries,
+            javaMajor: major.rawValue,
+            renderer: "libgl4es_114.dylib",
+            allocmemMB: allocmem,
+            hasPatchJNAAgent: true,
+            caciocavallo: cacio
+        )
+        args.warnings.append(hasToken
+            ? "真实令牌仅注入 0600 账户文件与 JVM 参数，绝不进日志；未真机验证，本版仍不能进游戏"
+            : "离线账户启动（accessToken=0）；未真机验证，本版仍不能进游戏")
+        return args
+    }
+
+    /// R3 真实启动：保留既有纯函数预览路径，点击「启动」后进入
+    /// `RuntimeBridge.shared.startGame` → `JliGameLauncher` → `JLI_Launch` → `PojavLauncher.main`。
+    /// 能力位与启动器模式提示保持不变；**未真机验证、本版仍不能进游戏**。
     func launch(
         profileId: String,
         profiles: ProfileStore,
-        options: LaunchOptions
+        options: LaunchOptions,
+        accountStore: AccountStore? = nil
     ) async -> Result<LaunchOutcome, FclError> {
         guard let profile = profiles.list().first(where: { $0.identifier == profileId }) else {
             return .failure(FclError.make("PROFILE_MISSING", "找不到所选实例"))
         }
         let command = buildCommand(profile: profile, options: options, accessToken: "")
-        Logging.note("已拼装命令行（仅预览，不会执行）：\(command.joined(separator: " "))")
-        return .success(.runtimeNotIntegrated)
+        Logging.note("已拼装命令行（预览，不含令牌）：\(command.joined(separator: " "))")
+
+        let layout = MinecraftDirectoryLayout.defaultLayout
+        let account = accountStore?.list().first
+        let payload: AmethystAccountPayload
+        if let account = account, let store = accountStore {
+            payload = AuthService.shared.amethystPayload(for: account, accountStore: store)
+        } else {
+            payload = AmethystAccountPayload(
+                username: "FCLCEPlayer",
+                profileId: "00000000-0000-0000-0000-000000000000",
+                accessToken: "0",
+                clientToken: "0"
+            )
+        }
+        do {
+            _ = try prepareAccountFile(payload: payload, layout: layout)
+        } catch {
+            return .failure(FclError.make(
+                "R3_ACCOUNT_FILE_FAILED",
+                "账户文件/软链准备失败：\(error.localizedDescription)；未真机验证，本版仍不能进游戏",
+                underlying: error
+            ))
+        }
+
+        var nativeArgs = assembleNativeArgs(
+            profile: profile,
+            options: options,
+            layout: layout,
+            hasToken: account != nil
+        )
+        // 账户名由所选账户注入程序参数 args[0]（不进日志）。
+        nativeArgs.appArguments = [payload.username, profile.minecraftVersion]
+
+        let screen = UIScreen.main.bounds.size
+        let scale = UIScreen.main.scale
+        let rawW = max(2, Int(round(screen.width * scale)))
+        let rawH = max(2, Int(round(screen.height * scale)))
+        let javaHome = nativeArgs.environment["FCLCE_JAVA_HOME"]
+            ?? BundledJavaRuntimeCatalog.deploymentPlan(
+                for: BundledJavaMajor(rawValue: options.javaMajorVersion ?? 8) ?? .java8
+            ).extractedRoot.path
+
+        let result = RuntimeBridge.shared.startGame(
+            javaHome: javaHome,
+            arguments: nativeArgs,
+            surfaceWidth: rawW - (rawW % 2),
+            surfaceHeight: rawH - (rawH % 2)
+        )
+        switch result {
+        case .success:
+            return .success(.nativeBridgeLaunchRequested(
+                "已进入 R3 真实启动链路（JLI_Launch → PojavLauncher.main）；未真机验证，本版仍不能进游戏"
+            ))
+        case .failure(let error):
+            return .failure(error)
+        }
     }
 }

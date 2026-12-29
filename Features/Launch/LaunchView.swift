@@ -130,7 +130,8 @@ struct LaunchView: View {
             let result = await launchService.launch(
                 profileId: selectedProfileId,
                 profiles: container.profileStore,
-                options: container.configStore.configuration.launchOptions
+                options: container.configStore.configuration.launchOptions,
+                accountStore: container.accountStore
             )
             await MainActor.run {
                 switch result {
@@ -138,6 +139,8 @@ struct LaunchView: View {
                     launchMessage = "仅启动器模式：命令已拼装，未执行游戏（运行时未集成）"
                 case .success(.jitGuidanceRequired(let text)):
                     launchMessage = "需要 JIT：\(text)"
+                case .success(.nativeBridgeLaunchRequested(let text)):
+                    launchMessage = text
                 case .failure(let error):
                     launchMessage = "启动失败：\(error.reason)"
                 }

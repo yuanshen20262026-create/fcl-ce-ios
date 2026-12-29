@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import UIKit
 
 /// 运行时状态机；v0.3.5 R2.1 内置 JRE 已进入 JNI/JLI 自检链路（未真机验证），status 仍停留 notIntegrated。
 enum RuntimeStatus: String {
@@ -59,20 +60,19 @@ final class RuntimeBridge: RuntimeBridging {
     private let jniStateLock = NSLock()
 
     func start(command: [String], environment: [String: String]) async -> Result<Void, FclError> {
-        _ = environment
-        let snapshot = buildSnapshot()
-        let reason = "\(RuntimeUnavailability.jvmNotIntegrated.reason)；能力快照：\(snapshot.summary())"
-        Logging.structured("运行时未集成，拒绝启动", fields: [
-            "commandSegments": "\(command.count)",
-            "capability": snapshot.summary(),
-            "gameRuntimeReady": "\(snapshot.isGameRuntimeReady())"
-        ])
+        let result = startFromCommand(command: command, environment: environment)
+        if case .failure(let error) = result {
+            Logging.structured("R3 启动链路前置校验失败（如实返回，不伪造成功）", fields: [
+                "reason": String(error.reason.prefix(500)),
+                "commandSegments": "\(command.count)",
+                "capability": buildSnapshot().summary(),
+                "state": "未真机验证，本版仍不能进游戏"
+            ])
+        }
+        // 能力位诚实：不因进入启动链路而升为 .verifiedOnDevice，
+        // status() 仍 .notIntegrated，isGameRuntimeReady() 仍 false。
         currentStatus = .notIntegrated
-        return .failure(FclError.make(
-            "RUNTIME_NOT_INTEGRATED",
-            reason,
-            suggestion: "查阅 docs/DISTRIBUTION.md 了解侧载与 JIT 引导；打开「运行时自检」查看真实探测证据"
-        ))
+        return result
     }
 
     func stop() async {
@@ -208,6 +208,174 @@ final class RuntimeBridge: RuntimeBridging {
                 completion(raw)
             }
         }
+    }
+
+    // MARK: - R3 真实启动链路（JLI 常驻 JVM → PojavLauncher.main）
+
+    /// 真实进入 `JliGameLauncher` 常驻 JVM 启动链路（v0.3.7 R3 / T05）。
+    /// 前置校验（JIT / 原生桥 dylib / CAMetalLayer 表面 / mmap 虚存探针）全部通过后才调用
+    /// `JLI_Launch`；令牌只存在于 0600 账户文件与 `NativeLaunchArguments` 中，日志一律脱敏。
+    /// - Returns: `.success(())` 仅表示「启动链路已真实进入」，**不代表游戏已跑通**；
+    ///   前置失败则返回 `.failure(FclError)`；JVM 后续退出通过 `onExit` 主线程回调如实上报。
+    /// 诚实边界：**未真机验证，本版仍不能进游戏**；`status()` 与 `isGameRuntimeReady()` 不变。
+    @discardableResult
+    func startGame(
+        javaHome: String,
+        arguments: NativeLaunchArguments,
+        surfaceWidth: Int,
+        surfaceHeight: Int,
+        onExit: @escaping (Result<Int32, JliGameLaunchError>) -> Void = { _ in }
+    ) -> Result<Void, FclError> {
+        guard !javaHome.isEmpty, FileManager.default.fileExists(atPath: javaHome) else {
+            return .failure(FclError.make(
+                "R3_JAVA_HOME_MISSING",
+                "未找到内置 JRE：\(javaHome)；未真机验证，本版仍不能进游戏"
+            ))
+        }
+        guard arguments.appArguments.count >= 2 else {
+            return .failure(FclError.make(
+                "R3_APP_ARGS_INVALID",
+                "PojavLauncher.main 需要 args[0]=username、args[1]=versionId；未真机验证，本版仍不能进游戏"
+            ))
+        }
+        let jit = JitManager.shared.probeDetailed()
+        guard jit.capability.isUsable else {
+            return .failure(FclError.make(
+                "R3_JIT_UNAVAILABLE",
+                "\(jit.conclusion)；未真机验证，本版仍不能进游戏",
+                suggestion: "请通过 TrollStore 或 AltStore+StikDebug 开启 JIT 后重试"
+            ))
+        }
+        let bridgeStatus = NativeSurfaceRegistry.shared.load()
+        guard case .loaded = bridgeStatus else {
+            return .failure(FclError.make(
+                "R3_BRIDGE_UNAVAILABLE",
+                "\(bridgeStatus.displayText)"
+            ))
+        }
+        guard NativeSurfaceRegistry.shared.hasCurrentSurface else {
+            return .failure(FclError.make(
+                "R3_SURFACE_UNREGISTERED",
+                "CAMetalLayer 尚未注册到 NativeSurfaceRegistry，无法 eglCreateWindowSurface；未真机验证，本版仍不能进游戏"
+            ))
+        }
+        let allocmemMB = Self.parseAllocMemMB(from: arguments.jvmArguments)
+        guard NativeSurfaceRegistry.shared.validateVirtualMemorySpace(sizeMB: allocmemMB) else {
+            return .failure(FclError.make(
+                "R3_MEMORY_PROBE_FAILED",
+                "连续虚存探针（\(allocmemMB)MB）未通过，拒绝静默降堆；未真机验证，本版仍不能进游戏"
+            ))
+        }
+
+        var config = GameJvmConfig()
+        config.javaHome = javaHome
+        config.ameHome = arguments.environment["AME_HOME"] ?? Paths.applicationSupportRoot.path
+        config.gameDir = arguments.environment["GAME_DIR"] ?? MinecraftDirectoryLayout.defaultLayout.minecraftRoot.path
+        config.renderer = arguments.environment["FCLCE_RENDERER"] ?? "libgl4es_114.dylib"
+        config.allocmemMB = allocmemMB
+        config.surfaceWidth = surfaceWidth
+        config.surfaceHeight = surfaceHeight
+        config.classpath = arguments.classpath
+        config.mainClass = "net.kdt.pojavlaunch.PojavLauncher"
+        config.appArguments = arguments.appArguments
+        // GameJvmConfig.assembleArguments() 已生成基础 JVM 参数，仅追加不重复的启动器参数
+        // （AWT / Caciocavallo / javaagent / 诊断属性等）。
+        // 对 -D<key>= 按 key 覆盖：例如 NativeLaunchArguments 显式提供的
+        // -Djava.library.path=<bridgeRoot>:<nativesIOS> 必须抑制 baseline 默认项，
+        // 避免 argv 中出现两条 -Djava.library.path（P2-3）。
+        config.jvmArguments = {
+            var baseline = config
+            baseline.jvmArguments = []
+            let overrideKeys = Set(arguments.jvmArguments.compactMap { arg -> String? in
+                guard arg.hasPrefix("-D") else { return nil }
+                return String(arg.split(separator: "=", maxSplits: 1).first ?? "")
+            })
+            let existing = Set(baseline.assembleArguments().filter { arg in
+                guard arg.hasPrefix("-D") else { return true }
+                let key = String(arg.split(separator: "=", maxSplits: 1).first ?? "")
+                return !overrideKeys.contains(key)
+            })
+            return arguments.jvmArguments.filter { !existing.contains($0) }
+        }()
+
+        Logging.structured("R3 进入 JLI_Launch → PojavLauncher.main 启动链路", fields: [
+            "javaHome": javaHome,
+            "mainClass": config.mainClass,
+            "appArgCount": "\(config.appArguments.count)",
+            "jvmArgCount": "\(config.assembleArguments().count)",
+            "surface": "\(surfaceWidth)x\(surfaceHeight)",
+            "allocmemMB": "\(allocmemMB)",
+            "state": "未真机验证，本版仍不能进游戏"
+        ])
+        JliGameLauncher.shared.launchGame(config: config) { result in
+            let outcome: String
+            switch result {
+            case .success(let code):
+                outcome = "returnCode=\(code)"
+            case .failure(let error):
+                outcome = "失败：\(error.reason)"
+            }
+            Logging.structured("R3 常驻 JVM 已返回（未调用 nativeShutdown）", fields: [
+                "outcome": outcome,
+                "state": "未真机验证，本版仍不能进游戏"
+            ])
+            onExit(result)
+        }
+        return .success(())
+    }
+
+    /// 协议 `start(command:environment:)` 的真实启动适配：把完整 JVM argv 解析为
+    /// `NativeLaunchArguments` 后走 `startGame`，失败如实返回错误与日志。
+    private func startFromCommand(
+        command: [String],
+        environment: [String: String]
+    ) -> Result<Void, FclError> {
+        var argv = command
+        if let first = argv.first {
+            let isWrapper = first == "java" || first == "fclce-jli-game" || first.hasSuffix("/java")
+            if isWrapper { argv.removeFirst() }
+        }
+        let javaHome = argv.compactMap { $0.hasPrefix("-Djava.home=") ? String($0.dropFirst("-Djava.home=".count)) : nil }
+            .first ?? environment["FCLCE_JAVA_HOME"]
+            ?? BundledJavaRuntimeCatalog.deploymentPlan(for: .default).extractedRoot.path
+        guard let mainIndex = argv.firstIndex(of: "net.kdt.pojavlaunch.PojavLauncher") else {
+            return .failure(FclError.make(
+                "R3_MAIN_CLASS_MISSING",
+                "command 缺少主类 net.kdt.pojavlaunch.PojavLauncher；未真机验证，本版仍不能进游戏"
+            ))
+        }
+        let jvmArgs = Array(argv[..<mainIndex])
+        let appArgs = Array(argv[(mainIndex + 1)...])
+        let cpIndex = jvmArgs.lastIndex(of: "-cp")
+        let classpath = cpIndex.flatMap { $0 + 1 < jvmArgs.count ? jvmArgs[$0 + 1] : "" } ?? ""
+        let screen = UIScreen.main.bounds.size
+        let scale = UIScreen.main.scale
+        let width = max(2, Int(round(screen.width * scale)))
+        let height = max(2, Int(round(screen.height * scale)))
+        let nativeArgs = NativeLaunchArguments(
+            jvmArguments: jvmArgs,
+            appArguments: appArgs,
+            environment: environment,
+            classpath: classpath,
+            warnings: ["由 RuntimeBridge.start(command:environment:) 适配进入；未真机验证，本版仍不能进游戏"]
+        )
+        return startGame(
+            javaHome: javaHome,
+            arguments: nativeArgs,
+            surfaceWidth: width - (width % 2),
+            surfaceHeight: height - (height % 2)
+        )
+    }
+
+    /// 从 JVM 参数中提取 -Xmx 堆上限（MB）；缺省 1024。
+    private static func parseAllocMemMB(from args: [String]) -> Int {
+        for arg in args {
+            guard arg.hasPrefix("-Xmx"), arg.count > 4 else { continue }
+            let value = arg.dropFirst(4)
+            let digits = value.dropLast() // 去掉末尾 m/M
+            if let mb = Int(digits), mb >= 256 { return mb }
+        }
+        return 1024
     }
 
     // MARK: - M4 / M5 代码链路静态探测
