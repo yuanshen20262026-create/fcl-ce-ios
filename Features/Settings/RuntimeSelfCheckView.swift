@@ -58,6 +58,10 @@ struct RuntimeSelfCheckView: View {
     @State private var graphicsBridgeJliRunning: Bool = false
     @State private var jniBridgeStatusText: String = "尚未探测 JNI 桥"
 
+    // v0.3.7 R2.3 真实 EGL 上下文自检（与 JNI/JLI/图形桥按钮互斥，不占用 JvmProcessGate）
+    @State private var r23EglSelfCheckRunning: Bool = false
+    @State private var r23EglSelfCheckResult: String = "尚未执行 R2.3 真实 EGL 上下文自检"
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -65,6 +69,7 @@ struct RuntimeSelfCheckView: View {
                 embeddedRuntimeCard
                 jliBootstrapSelfCheckCard
                 graphicsBridgeCard
+                r23EglSelfCheckCard
                 m4RenderChainCard
                 jitCard
                 jreAssetCard
@@ -219,12 +224,12 @@ struct RuntimeSelfCheckView: View {
                     runJniBytecodeSelfCheck(javaMajor: selectedJavaMajor)
                 }
                 .buttonStyle(.bordered)
-                .disabled(jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
+                .disabled(r23EglSelfCheckRunning || jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
                 Button("JLI 最小主类自检（fclce.Bootstrap）") {
                     runJliBootstrapSelfCheck()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
+                .disabled(r23EglSelfCheckRunning || jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
             }
 
             if jliRunning {
@@ -302,7 +307,7 @@ struct RuntimeSelfCheckView: View {
                 runGraphicsBridgeProbe()
             }
             .buttonStyle(.bordered)
-            .disabled(graphicsBridgeProbeRunning || jliRunning || jniRunning || graphicsBridgeJliRunning)
+            .disabled(r23EglSelfCheckRunning || graphicsBridgeProbeRunning || jliRunning || jniRunning || graphicsBridgeJliRunning)
 
             if graphicsBridgeProbeRunning {
                 HStack(spacing: 8) {
@@ -334,7 +339,7 @@ struct RuntimeSelfCheckView: View {
                 runGraphicsBridgeJliSelfCheck()
             }
             .buttonStyle(.borderedProminent)
-            .disabled(graphicsBridgeJliRunning || jliRunning || jniRunning || graphicsBridgeProbeRunning)
+            .disabled(r23EglSelfCheckRunning || graphicsBridgeJliRunning || jliRunning || jniRunning || graphicsBridgeProbeRunning)
 
             if graphicsBridgeJliRunning {
                 HStack(spacing: 8) {
@@ -379,6 +384,57 @@ struct RuntimeSelfCheckView: View {
                 .foregroundStyle(.secondary)
 
             Text("未真机验证；JVM 内仅完成库加载/符号探测、MetalANGLE EGL 初始化探测与 JVM 内 native→Java 输入回环自检；Swift 侧推送接口（C 侧 fclce_bridge_input_push / input_snapshot）保留未启用；未创建游戏表面/GL 上下文、未绑定 UIView/CAMetalLayer、未注入游戏；LWJGL 自带 libglfw 为 macOS 构建，iOS 不可加载；本版仍不能进游戏")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: - v0.3.7 R2.3 真实 EGL 上下文自检（CAMetalLayer / GL4ES / MetalANGLE）
+
+    /// 原生桥真实 EGL 上下文自检卡片：
+    /// 先以 GameSurfaceHostingView(.nativeBridgeGame) 注册 CAMetalLayer 并停掉自有 displayLink，
+    /// 再在后台队列调用 `fclce_amethyst_egl_selftest()`。不创建 JVM、不占用 JvmProcessGate、
+    /// 不启动游戏、不创建游戏窗口；与 JNI/JLI/图形桥各按钮互斥。
+    /// 固定脚注写明「未真机验证」「不能进游戏」。
+    private var r23EglSelfCheckCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("R2.3 真实 EGL 上下文自检（CAMetalLayer / GL4ES / MetalANGLE）", systemImage: "rectangle.3.group")
+                .font(.headline)
+            Text("原生桥：Runtime/bridge/libfclceamethyst.dylib · EGL：@rpath/libEGL.framework/libEGL · GL：libgl4es_114.dylib（org.lwjgl.opengl.libname）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            GameSurfaceHostingView(
+                rendererName: "libgl4es_114.dylib",
+                renderMode: .nativeBridgeGame,
+                telemetry: nil
+            )
+            .frame(height: 100)
+            .cornerRadius(8)
+
+            Button("R2.3 真实 EGL 上下文自检（eglCreateWindowSurface + eglCreateContext + glGetString）") {
+                runR23EglSelfCheck()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(r23EglSelfCheckRunning || jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
+
+            if r23EglSelfCheckRunning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("R2.3 真实 EGL 自检运行中（后台队列；与 JNI / JLI / 图形桥按钮互斥）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(r23EglSelfCheckResult)
+                .font(.caption)
+                .foregroundStyle(r23EglSelfCheckResult.hasPrefix("FCLCE_EGL_SELFTEST_OK") ? Color.green : Color.orange)
+
+            Text("说明：自检返回 FCLCE_EGL_SELFTEST_OK 仅证明 CAMetalLayer 与 EGL/GL 链真实可用；不创建 JVM、不启动游戏、未注入输入。未真机验证，本版仍不能进游戏。")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -612,7 +668,7 @@ struct RuntimeSelfCheckView: View {
                     runJniBytecodeSelfCheck()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
+                .disabled(r23EglSelfCheckRunning || jliRunning || jniRunning || graphicsBridgeJliRunning || graphicsBridgeProbeRunning)
             }
 
             Group {
@@ -944,7 +1000,8 @@ struct RuntimeSelfCheckView: View {
     /// 真实 JNI 字节码自检（R2.1 起走内置 JRE 的部署计划；须真机验证，异步执行不阻塞主线程）。
     /// 运行期间置 `jniRunning`，与 JLI / 图形桥 JLI 自检及图形库 probe 互斥；回调在主队列复位并写回结果。
     private func runJniBytecodeSelfCheck(javaMajor: BundledJavaMajor = .default) {
-        guard !jniRunning, !jliRunning, !graphicsBridgeJliRunning, !graphicsBridgeProbeRunning else { return }
+        guard !r23EglSelfCheckRunning, !jniRunning, !jliRunning,
+              !graphicsBridgeJliRunning, !graphicsBridgeProbeRunning else { return }
         jniRunning = true
         let request = RuntimeBridge.shared.defaultJniSelfCheckRequest(javaMajor: javaMajor)
         RuntimeBridge.shared.runJniSelfCheck(request: request) { result in
@@ -958,7 +1015,7 @@ struct RuntimeSelfCheckView: View {
 
     /// JLI 最小主类自检（JLI_Launch → fclce.Bootstrap）；运行中禁用按钮，结果如实展示失败原因。
     private func runJliBootstrapSelfCheck() {
-        guard !jliRunning, !jniRunning, !graphicsBridgeJliRunning, !graphicsBridgeProbeRunning else { return }
+        guard !r23EglSelfCheckRunning, !jliRunning, !jniRunning, !graphicsBridgeJliRunning, !graphicsBridgeProbeRunning else { return }
         jliRunning = true
         jliResult = nil
         RuntimeBridge.shared.runJliBootstrapSelfCheck(javaMajor: selectedJavaMajor) { result in
@@ -969,7 +1026,7 @@ struct RuntimeSelfCheckView: View {
 
     /// 图形库静态探测（dlopen/dlsym/dlclose）：在后台队列执行，回主队列写 @State。
     private func runGraphicsBridgeProbe() {
-        guard !graphicsBridgeProbeRunning, !graphicsBridgeJliRunning, !jliRunning, !jniRunning else { return }
+        guard !r23EglSelfCheckRunning, !graphicsBridgeProbeRunning, !graphicsBridgeJliRunning, !jliRunning, !jniRunning else { return }
         graphicsBridgeProbeRunning = true
         DispatchQueue.global(qos: .userInitiated).async {
             // 注意：probeGraphicsBridge() 会 dlopen 第三方库，必须在后台队列调用。
@@ -989,7 +1046,7 @@ struct RuntimeSelfCheckView: View {
     /// JVM 内图形桥自检（JLI_Launch → fclce.bridge.GraphicsBridgeProbe）：
     /// 与 JNI / JLI 自检共享单 JVM 门闩，结果在主队列回写，失败如实展示。
     private func runGraphicsBridgeJliSelfCheck() {
-        guard !graphicsBridgeJliRunning, !jliRunning, !jniRunning, !graphicsBridgeProbeRunning else { return }
+        guard !r23EglSelfCheckRunning, !graphicsBridgeJliRunning, !jliRunning, !jniRunning, !graphicsBridgeProbeRunning else { return }
         graphicsBridgeJliRunning = true
         graphicsBridgeJliResult = nil
         RuntimeBridge.shared.runGraphicsBridgeSelfCheck(javaMajor: selectedJavaMajor) { result in
@@ -998,6 +1055,19 @@ struct RuntimeSelfCheckView: View {
             self.graphicsBridgeJliResult = result
             // JLI 返回前 JVM 已销毁（探针 main 返回前调 nativeShutdown），故此处刷新应显示「就绪=否」。
             self.refreshJniBridgeStatus()
+        }
+    }
+
+    /// R2.3 真实 EGL 上下文自检（后台队列，不占用 JvmProcessGate，不创建 JVM / 游戏窗口）。
+    /// 结果如实展示 OK 或 stage/error；与 JNI / JLI / 图形桥按钮互斥。
+    private func runR23EglSelfCheck() {
+        guard !r23EglSelfCheckRunning, !jliRunning, !jniRunning,
+              !graphicsBridgeJliRunning, !graphicsBridgeProbeRunning else { return }
+        r23EglSelfCheckRunning = true
+        r23EglSelfCheckResult = "正在执行 R2.3 真实 EGL 上下文自检…"
+        RuntimeBridge.shared.runR23EglSelfCheck { result in
+            self.r23EglSelfCheckRunning = false
+            self.r23EglSelfCheckResult = result
         }
     }
 

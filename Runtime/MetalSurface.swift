@@ -2,12 +2,15 @@ import UIKit
 import QuartzCore
 import Metal
 
-/// Metal 表面渲染模式（M4 新增可选模式）。
+/// Metal 表面渲染模式（M4 新增可选模式，R2.3 增 `.nativeBridgeGame`）。
 /// - `.colorFrame`：M2 基线全屏三角形纯色帧。
 /// - `.cubeSelfCheck`：M4 最小立方体几何自检（非游戏画面 / 非 MC 方块）。
+/// - `.nativeBridgeGame`：R2.3 原生桥表面，仅配置 CAMetalLayer，由 MetalANGLE/EGL 独占呈现
+///   （停掉自有 CADisplayLink 与 shader pipeline；未真机验证，本版仍不能进游戏）。
 enum MetalRenderMode: String, Equatable, Hashable {
     case colorFrame
     case cubeSelfCheck
+    case nativeBridgeGame
 }
 
 /// Metal 表面运行状态。
@@ -18,6 +21,7 @@ enum MetalSurfaceState: String {
     case deviceUnavailable
     case pipelineFailed
     case stopped
+    case nativeBridgeOwned
 }
 
 /// Metal 表面遥测快照（值语义，供 UI 展示与诊断）。
@@ -131,7 +135,8 @@ final class MetalSurface: UIView {
     }
 
     /// 安全转换：layerClass 已声明为 CAMetalLayer，必然成功。
-    private var metalLayer: CAMetalLayer {
+    /// internal 可见性供 GameSurfaceHostingView 在 R2.3 注册到 NativeSurfaceRegistry。
+    var metalLayer: CAMetalLayer {
         return layer as! CAMetalLayer
     }
 
@@ -142,7 +147,19 @@ final class MetalSurface: UIView {
         didSet {
             guard oldValue != renderMode else { return }
             cubeRenderer = nil
-            if displayLink != nil {
+            if renderMode == .nativeBridgeGame {
+                // R2.3：停掉自有 CADisplayLink 与 shader pipeline，仅保留 CAMetalLayer。
+                displayLink?.invalidate()
+                displayLink = nil
+                commandQueue = nil
+                pipelineState = nil
+                state = .nativeBridgeOwned
+            } else if oldValue == .nativeBridgeGame {
+                // 从原生桥模式切回自有渲染模式：重建 Metal 资源与 CADisplayLink（不残留 .nativeBridgeOwned）。
+                displayLink?.invalidate()
+                displayLink = nil
+                start()
+            } else if displayLink != nil {
                 if !buildPipeline() {
                     displayLink?.invalidate()
                     displayLink = nil
@@ -193,8 +210,22 @@ final class MetalSurface: UIView {
 
     // MARK: - 公共生命周期
 
-    /// 启动 Metal 资源与 CADisplayLink。重复调用安全。
+    /// 启动 Metal 资源与 CADisplayLink（`.nativeBridgeGame` 仅配置 CAMetalLayer，不建 displayLink / 管线）。
+    /// 重复调用安全。
     func start() {
+        if renderMode == .nativeBridgeGame {
+            guard setupMetal() else {
+                publishSnapshot()
+                return
+            }
+            state = .nativeBridgeOwned
+            pauseReason = nil
+            errorMessage = nil
+            publishSnapshot()
+            Logging.structured("MetalSurface 已切至 R2.3 原生桥持有模式（停掉自有 CADisplayLink 与 shader pipeline；未真机验证，本版仍不能进游戏）",
+                               fields: ["snapshot": snapshot().summary()])
+            return
+        }
         guard displayLink == nil else {
             return
         }
@@ -318,7 +349,7 @@ final class MetalSurface: UIView {
 
     // MARK: - Metal 资源装配
 
-    /// 创建 MTLDevice / CAMetalLayer.device / commandQueue / pipelineState。
+    /// 创建 MTLDevice / CAMetalLayer.device；非原生桥模式继续创建 commandQueue / pipelineState。
     /// - Returns: 资源是否全部就绪；失败时已设置 state 与 errorMessage。
     private func setupMetal() -> Bool {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -333,6 +364,15 @@ final class MetalSurface: UIView {
         metalLayer.contentsScale = UIScreen.main.scale
         metalLayer.isOpaque = true
         metalLayer.framebufferOnly = true
+
+        if renderMode == .nativeBridgeGame {
+            // R2.3：只配置 CAMetalLayer，不建 commandQueue / shader pipeline / displayLink。
+            commandQueue = nil
+            pipelineState = nil
+            cubeRenderer = nil
+            updateDrawableSize()
+            return true
+        }
 
         guard let queue = device.makeCommandQueue() else {
             state = .pipelineFailed
@@ -367,6 +407,10 @@ final class MetalSurface: UIView {
                 cubeRenderer = renderer
                 renderer.rebuildDepthTexture(metalLayer.drawableSize)
                 renderer.setRotation(inputRotation)
+            case .nativeBridgeGame:
+                // R2.3：不编译任何 shader，不建立自有渲染管线。
+                pipelineState = nil
+                cubeRenderer = nil
             }
             return true
         } catch {
@@ -411,6 +455,7 @@ final class MetalSurface: UIView {
     @objc private func renderFrame(_ link: CADisplayLink) {
         _ = link
         guard state == .rendering,
+              renderMode != .nativeBridgeGame,
               let commandQueue = commandQueue,
               let drawable = metalLayer.nextDrawable() else {
             return
@@ -439,6 +484,9 @@ final class MetalSurface: UIView {
             depthAttachment.storeAction = .dontCare
             depthAttachment.clearDepth = 1.0
             activeCubeRenderer = cubeRenderer
+        case .nativeBridgeGame:
+            // 由 MetalANGLE + eglSwapBuffers 独占呈现，自有 displayLink 已停用。
+            return
         }
 
         guard let commandBuffer = commandQueue.makeCommandBuffer(),
@@ -463,6 +511,9 @@ final class MetalSurface: UIView {
                 handlePipelineFailure("M4 几何自检编码失败，保守降级")
                 return
             }
+        case .nativeBridgeGame:
+            encoder.endEncoding()
+            return
         }
 
         encoder.endEncoding()
@@ -499,9 +550,15 @@ final class MetalSurface: UIView {
 
     /// 按当前渲染模式更新无障碍标签（如实标注 M4 几何自检，非游戏画面）。
     private func updateAccessibilityLabel() {
-        let base = renderMode == .cubeSelfCheck
-            ? "M4 几何自检表面（非游戏画面 / 非 MC 方块）"
-            : "渲染表面（M2 纯色帧）"
+        let base: String
+        switch renderMode {
+        case .cubeSelfCheck:
+            base = "M4 几何自检表面（非游戏画面 / 非 MC 方块）"
+        case .nativeBridgeGame:
+            base = "R2.3 原生桥表面（CAMetalLayer 由 MetalANGLE/EGL 呈现；未真机验证，本版仍不能进游戏）"
+        case .colorFrame:
+            base = "渲染表面（M2 纯色帧）"
+        }
         accessibilityLabel = rendererName.isEmpty ? base : "\(base)：\(rendererName)"
     }
 
@@ -543,8 +600,13 @@ final class MetalSurface: UIView {
         Logging.note("MetalSurface 已恢复前台成帧")
     }
 
-    /// 收到内存警告时暂停并标记 .paused，等待显式恢复或重建。
+    /// 收到内存警告时暂停并标记 .paused；`.nativeBridgeGame` 仅记录上报，不静默重建 EGL 上下文。
     private func handleMemoryWarning() {
+        if renderMode == .nativeBridgeGame {
+            Logging.structured("MetalSurface 原生桥模式收到内存警告（不销毁 layer、不静默重建 EGL 上下文；未真机验证，本版仍不能进游戏）",
+                               fields: ["snapshot": snapshot().summary()])
+            return
+        }
         guard displayLink != nil else {
             return
         }

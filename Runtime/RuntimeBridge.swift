@@ -190,6 +190,26 @@ final class RuntimeBridge: RuntimeBridging {
         return GraphicsBridgeProbe.probe(runtimeRoot: BundledJavaRuntimeCatalog.runtimeBaseURL())
     }
 
+    /// R2.3 真实 EGL 上下文自检（后台队列）：调用 `libfclceamethyst.dylib` 的
+    /// `fclce_amethyst_egl_selftest()`，真实执行
+    /// `eglGetDisplay → eglInitialize → eglChooseConfig → eglCreateWindowSurface(CAMetalLayer)
+    /// → eglCreateContext → eglMakeCurrent → glGetString → eglDestroy* → eglTerminate`。
+    /// 返回 `FCLCE_EGL_SELFTEST_OK ...` 或 `FCLCE_EGL_SELFTEST_FAIL stage=... error=...` 单行结果；
+    /// **不创建 JVM / 不占用 JvmProcessGate / 不启动游戏 / 未真机验证 / 本版仍不能进游戏**；
+    /// 不改变 `start()` / `status()` / `isGameRuntimeReady()` / `lastVerifiedJniResult` 语义。
+    func runR23EglSelfCheck(completion: @escaping (String) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = NativeSurfaceRegistry.shared.eglSelfCheck()
+            Logging.structured("R2.3 真实 EGL 上下文自检完成", fields: [
+                "result": String(raw.prefix(600)),
+                "state": "未真机验证，本版仍不能进游戏"
+            ])
+            DispatchQueue.main.async {
+                completion(raw)
+            }
+        }
+    }
+
     // MARK: - M4 / M5 代码链路静态探测
 
     /// M4 显示桥静态契约探测：只声明契约与所需 native 符号名，不 dlopen / dlsym / 注入。

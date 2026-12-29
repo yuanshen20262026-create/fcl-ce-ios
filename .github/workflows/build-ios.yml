@@ -222,8 +222,8 @@ jobs:
                       renderers_bytes += os.path.getsize(p)
           manifest = {
               "schemaVersion": 1,
-              "release": "v0.3.6-R2.2",
-              "note": "R1 完成 12 项资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；R2.2 起图形桥接入第一方 JNI 桥（7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测、JVM 内 native→Java 输入回环自检；Swift 侧推送接口已导出但本轮 JLI 返回前 JVM 已销毁、未启用，R2.3 常驻 JVM 后接通），均未真机验证；未创建表面/GL 上下文、未注入游戏，游戏启动仍未接通，本版仍不能进游戏。",
+              "release": "v0.3.7-R2.3",
+              "note": "R1 完成 12 项资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；R2.2 图形桥接入第一方 JNI 桥（7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测、JVM 内 native→Java 输入回环自检）；R2.3 常驻 JVM 基础设施 + Amethyst 原生桥 libfclceamethyst.dylib + CAMetalLayer/EGL 上下文真实自检代码路径已接入（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib），均未真机验证；未启动游戏、未注入游戏输入，本版仍不能进游戏。",
               "assets": entries,
               "renderersTotal": {"fileCount": renderers_files, "totalBytes": renderers_bytes},
               "firstPartyBridge": {
@@ -244,6 +244,18 @@ jobs:
                       "fclce_bridge_input_snapshot",
                   ],
               },
+              "amethystPort": {
+                  "upstream": "AngelAuraMC/Amethyst-iOS",
+                  "commit": "f98c4133c72d39e06ceac42b57cc4477c52105fc",
+                  "archiveSha256": "b8cdd0bb8b541b3baf87b86f36a5cd9b8634455c512b80fd525696d8f2ffde5b",
+                  "license": "GPL-3.0",
+                  "licensePath": "licenses/AMETHYST-GPL-3.0.txt",
+                  "dylib": "bridge/libfclceamethyst.dylib",
+                  "installName": "@rpath/libfclceamethyst.dylib",
+                  "renderer": "libgl4es_114.dylib",
+                  "eglSelfCheckSymbol": "fclce_amethyst_egl_selftest",
+                  "note": "R2.3 代码就绪、未真机验证，本版仍不能进游戏"
+              },
           }
           with open(os.path.join(runtime_dir, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
               json.dump(manifest, fh, ensure_ascii=False, indent=2)
@@ -252,6 +264,32 @@ jobs:
 
           echo "内置运行时资产下载与清理完成："
           du -sh "$RUNTIME_DIR"
+
+      # v0.3.7 R2.3 / T01：固定 commit 归档下载 + SHA-256 校验 + 按需抽取 Amethyst 原生/Java 文件。
+      # 不调用 Amethyst 自身 GitHub Actions；固定 URL 为 codeload.github.com/tar.gz/<commit>。
+      # 归档 SHA-256 与 LICENSE 大小（35156 B）在 fetch-amethyst.sh 中双重锁定。
+      - name: Fetch Amethyst pinned commit (SHA-256)
+        run: |
+          set -euo pipefail
+          ARCHIVE_URL="https://codeload.github.com/AngelAuraMC/Amethyst-iOS/tar.gz/f98c4133c72d39e06ceac42b57cc4477c52105fc"
+          EXPECTED_SHA="b8cdd0bb8b541b3baf87b86f36a5cd9b8634455c512b80fd525696d8f2ffde5b"
+          mkdir -p build runtime-build/runtime/licenses
+          curl -fL --retry 3 --retry-delay 2 -o build/amethyst-f98c413.tar.gz "$ARCHIVE_URL"
+          ACTUAL_SHA="$(shasum -a 256 build/amethyst-f98c413.tar.gz | awk '{print $1}')"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "错误：Amethyst 归档 SHA-256 不匹配（期望 $EXPECTED_SHA，实际 $ACTUAL_SHA）"
+            exit 1
+          fi
+          echo "OK  Amethyst 归档 SHA-256=$ACTUAL_SHA"
+          bash Tools/native-bridge/scripts/fetch-amethyst.sh \
+            native-bridge/amethyst \
+            runtime-build/runtime/licenses/AMETHYST-GPL-3.0.txt
+          LICENSE_SIZE="$(stat -f%z runtime-build/runtime/licenses/AMETHYST-GPL-3.0.txt)"
+          if [ "$LICENSE_SIZE" -ne 35156 ]; then
+            echo "错误：AMETHYST-GPL-3.0.txt 大小 ${LICENSE_SIZE} != 35156"
+            exit 1
+          fi
+          echo "OK  AMETHYST-GPL-3.0.txt 35156 字节；未真机验证，本版仍不能进游戏"
 
       # v0.3.6 R2.2：编译第一方 JNI 桥 dylib（Runtime/bridge/libfclcebridge.dylib）。
       # 源码 Tools/graphics-bridge/src/*.m；JNI 头文件 Tools/graphics-bridge/include/{jni.h,jni_md.h}
@@ -292,6 +330,17 @@ jobs:
             fi
           done
           echo "OK  libfclcebridge.dylib 导出符号齐全（10 个）"
+
+      # v0.3.7 R2.3 / T02：编译第一方 Amethyst 原生桥 libfclceamethyst.dylib。
+      # 源码 Tools/native-bridge/src/*.m + 上游头文件 Tools/native-bridge/include/amethyst/，
+      # install_name @rpath/libfclceamethyst.dylib；自带 @loader_path/../renderers 与
+      # @executable_path/Runtime/renderers rpath；不依赖 macOS libglfw.dylib。
+      - name: Build first-party Amethyst native bridge (R2.3)
+        run: |
+          set -euo pipefail
+          bash Tools/native-bridge/scripts/build-native-bridge.sh \
+            runtime-build/runtime/bridge/libfclceamethyst.dylib
+          echo "OK  libfclceamethyst.dylib 编译与导出符号自检通过；未真机验证，本版仍不能进游戏"
 
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
@@ -339,7 +388,8 @@ jobs:
           APP="build/ipa/Payload/FCL-CE.app"
 
           # 注入内置运行时资产（R1：JRE + 渲染库 + LWJGL + 许可文本 + manifest；
-          # R2.2：额外含第一方 JNI 桥 bridge/libfclcebridge.dylib）
+          # R2.2：第一方 JNI 桥 bridge/libfclcebridge.dylib；
+          # R2.3：Amethyst 原生桥 bridge/libfclceamethyst.dylib 与 licenses/AMETHYST-GPL-3.0.txt）
           if [ ! -d runtime-build/runtime ]; then
             echo "错误：runtime-build/runtime 不存在，运行时资产下载步骤可能失败"
             exit 1
@@ -365,7 +415,7 @@ jobs:
                 ;;
             esac
           done < <(find "$APP/Runtime" -type f -print0)
-          echo "已对 ${CHMOD_COUNT} 个 Runtime Mach-O 文件执行 chmod 755（含 R2.2 新增的 bridge/libfclcebridge.dylib）"
+          echo "已对 ${CHMOD_COUNT} 个 Runtime Mach-O 文件执行 chmod 755（含 R2.2 的 bridge/libfclcebridge.dylib 与 R2.3 新增的 bridge/libfclceamethyst.dylib）"
 
           # 可执行文件名从 Info.plist 读取（XcodeGen 默认与 productName 一致，即 FCL-CE）。
           # 注意：ldid 的 -S 选项与 entitlements 路径之间不能有空格，否则 entitlement 不会注入。
@@ -386,7 +436,7 @@ jobs:
                 ;;
             esac
           done < <(find "$APP/Runtime" -type f -print0)
-          echo "已对 ${SIGNED_COUNT} 个 Runtime Mach-O 文件执行 ldid -S（含 R2.2 新增的 bridge/libfclcebridge.dylib）"
+          echo "已对 ${SIGNED_COUNT} 个 Runtime Mach-O 文件执行 ldid -S（含 R2.2 的 bridge/libfclcebridge.dylib 与 R2.3 新增的 bridge/libfclceamethyst.dylib）"
 
           # zip 使用 -qry 保留符号链接
           cd build/ipa && zip -qry FCL-CE.ipa Payload
@@ -531,6 +581,10 @@ jobs:
             exit 1
           fi
           echo "OK  ${EXEC_MACHO_COUNT} 个 Mach-O 文件全部可执行"
+          if [ "$EXEC_MACHO_COUNT" -lt 172 ]; then
+            echo "错误：Runtime Mach-O 数量 ${EXEC_MACHO_COUNT} < 172（R2.3 预期新增 libfclceamethyst.dylib）"
+            exit 1
+          fi
 
           echo "=== Lucida 字体剔除校验 ==="
           LUCIDA=$(find "$RT" -type f -iname 'Lucida*.ttf' -print -quit)
@@ -587,6 +641,75 @@ jobs:
           done
           echo "OK  libfclcebridge.dylib 导出符号齐全（10 个）"
 
+          echo "=== Amethyst 原生桥校验（v0.3.7 R2.3） ==="
+          AMETHYST_LIB="$RT/bridge/libfclceamethyst.dylib"
+          if [ ! -f "$AMETHYST_LIB" ]; then
+            echo "错误：缺少 Runtime/bridge/libfclceamethyst.dylib"
+            exit 1
+          fi
+          AMETHYST_SIZE="$(stat -f%z "$AMETHYST_LIB" 2>/dev/null || echo 0)"
+          if [ "$AMETHYST_SIZE" -le 0 ]; then
+            echo "错误：libfclceamethyst.dylib 为空（${AMETHYST_SIZE} 字节）"
+            exit 1
+          fi
+          AMETHYST_ARCHS="$(lipo -archs "$AMETHYST_LIB" 2>/dev/null | tr -d '\n' | sed 's/^ *//;s/ *$//' || true)"
+          if [ "$AMETHYST_ARCHS" != "arm64" ] && [ "$AMETHYST_ARCHS" != "arm64e" ]; then
+            echo "错误：libfclceamethyst.dylib 架构为 [${AMETHYST_ARCHS}]，要求 arm64"
+            exit 1
+          fi
+          nm -gU "$AMETHYST_LIB" > build/amethyst_bridge_exports_payload.txt
+          for sym in _JNI_OnLoad _pojavInit _pojavInitOpenGL _pojavCreateContext \
+                     _pojavMakeCurrent _pojavSwapBuffers _pojavSwapInterval _pojavTerminate \
+                     _pojavPumpEvents _pojavRewindEvents \
+                     _Java_org_lwjgl_glfw_CallbackBridge_nativeClipboard \
+                     _Java_org_lwjgl_glfw_CallbackBridge_nativeSetGrabbing \
+                     _Java_org_lwjgl_glfw_CallbackBridge_nativeIsGrabbing \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetShowingWindow \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetCharCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetCharModsCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetCursorEnterCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetCursorPosCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetFramebufferSizeCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetKeyCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetMouseButtonCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetScrollCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetWindowPosCallback \
+                     _Java_org_lwjgl_glfw_GLFW_nglfwSetWindowSizeCallback \
+                     _Java_net_kdt_pojavlaunch_uikit_UIKit_showError \
+                     _fclce_register_surface _fclce_current_surface \
+                     _fclce_unregister_surface _fclce_set_surface_size \
+                     _fclce_amethyst_input_key _fclce_amethyst_input_mouse \
+                     _fclce_amethyst_input_scroll _fclce_amethyst_input_size \
+                     _fclce_amethyst_egl_selftest; do
+            if ! grep -q "${sym}$" build/amethyst_bridge_exports_payload.txt; then
+              echo "错误：libfclceamethyst.dylib 缺少导出符号 ${sym}"
+              cat build/amethyst_bridge_exports_payload.txt
+              exit 1
+            fi
+          done
+          otool -L "$AMETHYST_LIB" > build/amethyst_bridge_linked_payload.txt
+          if grep -q "libglfw" build/amethyst_bridge_linked_payload.txt; then
+            echo "错误：libfclceamethyst.dylib 存在 macOS libglfw 依赖"
+            cat build/amethyst_bridge_linked_payload.txt
+            exit 1
+          fi
+          otool -l "$AMETHYST_LIB" > build/amethyst_bridge_load_commands_payload.txt
+          if ! grep -q "Runtime/renderers" build/amethyst_bridge_load_commands_payload.txt; then
+            echo "错误：libfclceamethyst.dylib 缺少 Runtime/renderers rpath"
+            exit 1
+          fi
+          AMETHYST_LICENSE="$RT/licenses/AMETHYST-GPL-3.0.txt"
+          if [ ! -f "$AMETHYST_LICENSE" ]; then
+            echo "错误：缺少 Runtime/licenses/AMETHYST-GPL-3.0.txt"
+            exit 1
+          fi
+          AMETHYST_LICENSE_SIZE="$(stat -f%z "$AMETHYST_LICENSE" 2>/dev/null || echo 0)"
+          if [ "$AMETHYST_LICENSE_SIZE" -ne 35156 ]; then
+            echo "错误：AMETHYST-GPL-3.0.txt 大小 ${AMETHYST_LICENSE_SIZE} != 35156"
+            exit 1
+          fi
+          echo "OK  libfclceamethyst.dylib 存在，${AMETHYST_SIZE} 字节，架构 [${AMETHYST_ARCHS}]，导出符号/无 libglfw 依赖/rpath/GPL-3.0 全文齐全"
+
           echo "=== 图形桥自检 Java 类校验（v0.3.6 R2.2） ==="
           for rel in fclce/bridge/NativeBridge.class fclce/bridge/InputSink.class fclce/bridge/GraphicsBridgeProbe.class; do
             class_path="$APP/JliSelfCheck/$rel"
@@ -621,11 +744,12 @@ jobs:
           echo "渲染库顶层条目：$RENDERER_LIBS"
           echo "JLI 自检 Bootstrap.class：${BOOTSTRAP_SIZE} 字节"
           echo "第一方 JNI 桥 libfclcebridge.dylib：${BRIDGE_SIZE} 字节"
-          echo "Runtime Mach-O 数量（含 R2.2 新增 bridge dylib）：${EXEC_MACHO_COUNT}（R1 时为 170，本版预期 171，以实际打印为准）"
+          echo "Amethyst 原生桥 libfclceamethyst.dylib：${AMETHYST_SIZE} 字节（架构 ${AMETHYST_ARCHS}）"
+          echo "Runtime Mach-O 数量（含 R2.2/R2.3 新增 bridge dylib）：${EXEC_MACHO_COUNT}（R1 时为 170、R2.2 为 171，R2.3 预期 172，以实际打印为准，下限 172）"
           echo "Runtime 总文件数：${TOTAL_FILES}"
           echo "Runtime 解压大小：${RUNTIME_SIZE}"
           echo "IPA（Payload）大小：${IPA_SIZE}"
-          echo "注意：R2.1 内置 JRE 已进入 JNI/JLI 自检链路，R2.2 图形桥已接入 JNI 探测/EGL 初始化自检与 JVM 内 native→Java 输入回环自检（Swift 侧推送接口已导出但本轮未启用——JLI 返回前 JVM 已销毁）；均未真机验证，未创建表面/GL 上下文、未注入游戏，游戏启动未接通，本版仍不能进游戏。"
+          echo "注意：v0.3.7 R2.3 常驻 JVM 基础设施 + Amethyst 原生桥 + CAMetalLayer/EGL 上下文真实自检代码路径已就绪（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib）；均未真机验证，未启动游戏、未注入游戏输入，本版仍不能进游戏。"
 
       - name: List export result
         run: ls -la build/ipa

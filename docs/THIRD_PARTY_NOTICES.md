@@ -101,3 +101,10 @@
 
 项目许可：GPL-3.0。社区非官方版，与 FCL-Team 官方无关。原项目署名 FCL-Team。
 官方地址：https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/1.3.1.5
+
+## 变更记录：v0.3.7 R2.3（T01–T03，仅末尾追加，不改写上文历史段）
+
+- **Amethyst-iOS @ `f98c4133c72d39e06ceac42b57cc4477c52105fc`**：新增 GPL-3.0 第三方源码移植（原生桥 + 上游头文件/辅助源码 + R3 待编译的 Java 源码）。完整 GPL-3.0 全文（35,156 字节）随仓库 `Tools/native-bridge/include/amethyst/AMETHYST-LICENSE-GPL-3.0.txt` 与 IPA `Runtime/licenses/AMETHYST-GPL-3.0.txt` 附带；固定归档 39,914,906 字节，SHA-256 `b8cdd0bb8b541b3baf87b86f36a5cd9b8634455c512b80fd525696d8f2ffde5b`，CI 用 `Fetch Amethyst pinned commit (SHA-256)` 下载并校验。
+- **移植来源与署名**：`Tools/native-bridge/src/fclce_*.m` 移植自 Amethyst-iOS `Natives/{JavaLauncher.m,egl_bridge.m,input_bridge_v3.m,ios_uikit_bridge.m,main_hook.m}` 与 `Natives/ctxbridges/gl_bridge.m`，头/辅助源码原样随包存于 `Tools/native-bridge/include/amethyst/`（保留上游版权头与 Khronos EGL / GLFW / GL4ES 等各自许可说明）；每个移植文件头部标注 commit 与修改点，衍生代码按 GPL-3.0 开源。Amethyst README 声明基于 `zhuowei/Boardwalk`（Apache-2.0），为 PojavLauncher 的 iOS 移植；PojavLauncher（LGPL-3.0）署名与 Boardwalk（Apache-2.0）声明在 R3 编译 `JavaApp/src/**` 时随 Java 源码继续保留。
+- **fishhook 说明**：上游 `Natives/external/fishhook/` 为 git submodule，固定 commit 归档中为空；R2.3 `fclce_hook_min.m` 使用第一方 `Tools/native-bridge/src/fclce_fishhook.c`（BSD-3-Clause，fishhook 兼容 Mach-O 重绑定最小实现），保留 BSD-3-Clause 声明与来源说明。
+- **许可风险不变**：新增 Amethyst GPL-3.0 与既有 OpenJDK `libjvm.dylib` GPL-2.0-only 与本项目 GPL-3.0 的兼容风险、GPLv2 §3 源码/要约待办、仅侧载 + JIT 等结论**均不改变**；律师书面复核前不得对外发布或商用。12 项既有资产 SHA-256 未变；**未真机验证，本版仍不能进游戏**。

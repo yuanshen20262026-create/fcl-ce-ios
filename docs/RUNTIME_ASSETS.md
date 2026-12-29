@@ -345,3 +345,10 @@ javap -verbose Resources/JliSelfCheck/fclce/bridge/GraphicsBridgeProbe.class | g
 ```
 
 > 本文档与 `docs/THIRD_PARTY_NOTICES.md`、`docs/legal-openjdk-review.md`（末节变更记录）、`docs/ios-parity-checklist.md` §17.5 / §17.6 / §17.7 口径一致；任何一项变更（新增/替换资产、改 SHA-256、接通图形/输入/游戏启动）都必须同步更新这几处。**当前版本口径：v0.3.6 R2.2（断言 206 条：`UIScale` 11 + `PortingSelfCheck` 195，203 个 `check(` 调用点含 8 个失败兜底分支）**；历史口径（175 / 186）仅作留档。
+
+## 变更记录：v0.3.7 R2.3（T01–T03，仅末尾追加，不改写上文历史段）
+
+- **版本号与包结构**：`App/Info.plist` 由 `0.3.6/38` 升至 `0.3.7/39`；CI 新增 `Fetch Amethyst pinned commit (SHA-256)` 与 `Build first-party Amethyst native bridge (R2.3)` 步骤，产出 `Runtime/bridge/libfclceamethyst.dylib`（`-install_name @rpath/libfclceamethyst.dylib`，rpath `@loader_path/../renderers` + `@executable_path/Runtime/renderers`）与 `Runtime/licenses/AMETHYST-GPL-3.0.txt`（35,156 字节）；现有 `chmod 755` + `ldid -S` 循环自动覆盖新增 Mach-O。12 项既有资产与 SHA-256 完全未变。
+- **移植来源与许可**：原生桥移植自 Amethyst-iOS `f98c4133c72d39e06ceac42b57cc4477c52105fc`（GPL-3.0，归档 SHA-256 `b8cdd0bb8b541b3baf87b86f36a5cd9b8634455c512b80fd525696d8f2ffde5b`），上游版权头与许可全文保留；上游 `fishhook` submodule 在归档中为空，改由第一方 BSD-3-Clause `fclce_fishhook.c` 提供最小重绑定。EGL/GL 链指向随包 `libEGL.framework/libEGL` + `libGLESv2.framework/libGLESv2` + `libgl4es_114.dylib`，`org.lwjgl.opengl.libname=libgl4es_114.dylib`；patched `GLFW.java` + `RegisterNatives` 绕开 macOS `libglfw.dylib`。
+- **断言与 Mach-O 口径**：本轮**不新增**纯函数断言，成功路径总数仍为 **206**（`UIScale` 11 + `PortingSelfCheck` 195，203 个 `check(` 调用点含 8 个失败兜底分支），历史口径 175 / 186 仅留档；Runtime Mach-O 预期由 171 增至 **172**（+`libfclceamethyst.dylib`），沿用打印实际值、不硬编码断言、最低门槛 `>= 172` 的口径。
+- **诚实边界**：R2.3 仅完成常驻 JVM 基础设施 + 真实 `eglCreateWindowSurface(CAMetalLayer)`/`eglCreateContext`/`glGetString` 自检代码路径，`RuntimeBridge.status()` 仍 `.notIntegrated`、`isGameRuntimeReady()` 仍 false，所有不可用原因与文案仍写明「未真机验证、本版仍不能进游戏」；Gate 1–3 法务待办与风险状态不变。
