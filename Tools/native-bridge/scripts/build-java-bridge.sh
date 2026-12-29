@@ -5,7 +5,7 @@
 #   bash Tools/native-bridge/scripts/build-java-bridge.sh [JavaApp-dir] [bridge-output-dir]
 #   默认：native-bridge/amethyst/JavaApp  runtime-build/runtime/bridge
 #
-# 依赖：CI 通过 actions/setup-java@v4（Temurin 8）设置 JAVA_HOME，使用
+# 依赖：CI 通过 actions/setup-java@v5（Zulu 8，macOS arm64 可用；Temurin 无 arm64 JDK 8）设置 JAVA_HOME，使用
 #   javac -source 8 -target 8 -XDignore.symbol.file（class major 52，不用 --release 8，
 #   因为 PojavLauncher.java 引用 sun.font.FontUtilities / com.apple.eawt.Application）。
 #
@@ -50,7 +50,7 @@ JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 JAR="${JAVA_HOME:+$JAVA_HOME/bin/}jar"
 JAVAP="${JAVA_HOME:+$JAVA_HOME/bin/}javap"
 if ! command -v "$JAVAC" >/dev/null 2>&1; then
-  echo "错误：找不到 ${JAVAC}；CI 需 actions/setup-java@v4 安装 Temurin 8"
+  echo "错误：找不到 ${JAVAC}；CI 需 actions/setup-java@v5 安装 Zulu 8"
   exit 1
 fi
 JAVAC_VERSION="$("$JAVAC" -version 2>&1)"
@@ -60,10 +60,10 @@ case "$JAVAC_VERSION" in
   *)
     if [ "${FCLCE_ALLOW_NON_JDK8:-0}" != "1" ]; then
       echo "错误：需要 JDK 8（javac 1.8.0_*）以保证 sun.font/com.apple.eawt 内部 API 可用；实测 ${JAVAC_VERSION}"
-      echo "      CI 使用 actions/setup-java@v4 distribution=temurin java-version=8"
+      echo "      CI 使用 actions/setup-java@v5 distribution=zulu java-version=8"
       exit 1
     fi
-    echo "警告：FCLCE_ALLOW_NON_JDK8=1，仅用于本地纯 JVM 文件级验证，不能代表 CI Temurin 8 编译结果"
+    echo "警告：FCLCE_ALLOW_NON_JDK8=1，仅用于本地纯 JVM 文件级验证，不能代表 CI Zulu 8 编译结果"
     ;;
 esac
 
@@ -171,7 +171,7 @@ for jar in "$JAVA_APP"/libs/*/*.jar; do
   fi
 done
 # 本地纯 JVM 校验可选追加 classpath（例如 JDK 20 上模拟 macOS JDK 8 的 com.apple.eawt stub）；
-# CI Temurin 8 无需设置，且该 stub 绝不进入任何产物 jar。
+# CI Zulu 8 无需设置，且该 stub 绝不进入任何产物 jar。
 if [ -n "${FCLCE_EXTRA_CLASSPATH:-}" ]; then
   CLASSPATH="${CLASSPATH}:${FCLCE_EXTRA_CLASSPATH}"
 fi

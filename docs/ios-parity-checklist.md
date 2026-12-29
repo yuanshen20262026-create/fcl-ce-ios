@@ -589,3 +589,5 @@ SHA-256 `b9d2291b8577c524b030f58e150614b36c2e99960012433c35f60c1789adbe38`；安
 | P1×2 | `GameSurfaceView.swift` `Task { await RuntimeBridge.shared.stop() }`；`RuntimeBridge.swift` `switch result` 避免 `Result.map ??` | 消除 Swift 5.9 必然编译错误 |
 | P2×4 | 从 `xawt_fake.m` 编 `libawt_xawt.dylib` 并拷入 4 套 JRE `lib/`；退出按钮文案如实说明仅协作式停止常驻 JVM；`-Djava.library.path` 按 `-D<key>=` 覆盖避免重复；悬空软链按 `attributesOfItem(.symbolicLink)` 判定并补建 `.minecraft` | **未真机验证、本版仍不能进游戏** |
 | P3×7 | `pojav*` 与 C 定义双向校验；`GLFW.java` 静态块同步 `System.loadLibrary("fclceamethyst")`；`KeycodeMap` 340..347 修饰键与 `glfw_keycodes.h`/patched `GLFW.java` 对齐；0600 直接 `open+fchmod` 写入；载荷补 `_fclce_amethyst_input_cursor` 等符号；`${JAVAC}`；§6.3 门禁 5 记录 Java 8 `-Djava.system.class.loader` 与 `libawt_xawt.dylib` 待真机确认 | 断言仍 **206**（203 `check(`）、版本仍 `0.3.7/39`、能力位不变 |
+
+> CI JDK 8 来源更正（仅末尾追加，不改写上文历史段）：`actions/setup-java@v4` 的 Temurin 在 macOS arm64 不提供 JDK 8（最低 11），`Setup JDK 8 for patched Java launchers (R3)` 改为 `actions/setup-java@v5` + `distribution: zulu`（Zulu 8 支持 macOS ARM64），`build-java-bridge.sh` 与 manifest `jdk` 同步改为 Zulu 8；`javac -source 8 -target 8 -XDignore.symbol.file`、major 52 校验与「未真机验证，本版仍不能进游戏」口径不变。

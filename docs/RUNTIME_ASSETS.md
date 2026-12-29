@@ -366,3 +366,5 @@ javap -verbose Resources/JliSelfCheck/fclce/bridge/GraphicsBridgeProbe.class | g
 - `Build patched Java launchers (R3)` 增编 `libawt_xawt.dylib`（上游 `xawt_fake.m`，`-install_name @rpath/libawt_xawt.dylib`），落 `Runtime/bridge/libawt_xawt.dylib` 并拷入 4 套 JRE `lib/`；manifest `nativeBridge.awtXawt` 与载荷校验同步记录；Runtime Mach-O 预期由 172 增至 **177**（1 bridge + 4 JRE lib），沿用打印实际值、不硬编码断言、下限 `>= 172` 的口径；12 项既有资产 SHA-256 与 206 断言（203 `check(`）不变。
 - `Verify embedded runtime in IPA payload` 的 Amethyst 符号清单补 `_fclce_amethyst_input_cursor`、`_pojavSetWindowHint`、`_pojavGetCurrentContext`；新增 `libawt_xawt.dylib` 存在性检查；`build-java-bridge.sh` 校验 `pojav*` 符号与 C 定义双向对齐。
 - **未真机验证、本版仍不能进游戏**，Gate 1–3 法务待办与风险状态不变。
+
+> CI JDK 8 来源更正（仅末尾追加，不改写上文历史段）：`actions/setup-java@v4` 的 Temurin 在 macOS arm64 不提供 JDK 8（最低 11），`Setup JDK 8 for patched Java launchers (R3)` 改为 `actions/setup-java@v5` + `distribution: zulu`（Zulu 8 支持 macOS ARM64），`build-java-bridge.sh` 与 manifest `jdk` 同步改为 Zulu 8；`javac -source 8 -target 8 -XDignore.symbol.file`、major 52 校验与「未真机验证，本版仍不能进游戏」口径不变。

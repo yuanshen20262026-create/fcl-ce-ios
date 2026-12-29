@@ -126,3 +126,5 @@
 | **fishhook** | 第一方 BSD-3-Clause 兼容实现 `Tools/native-bridge/src/fclce_fishhook.c`（上游 submodule 归档为空） | **BSD-3-Clause** | 保留 Facebook BSD-3 声明与来源说明（见 R2.3 变更记录） |
 
 > 法务状态不变：新增 Amethyst GPL-3.0 / Caciocavallo GPL-2.0 与 OpenJDK `libjvm.dylib` GPL-2.0-only 的兼容风险、GPLv2 §3 源码等价访问 / ≥3 年书面要约义务**均未消除**；律师书面复核前不得对外发布或商用；仅侧载 + JIT；**未真机验证，本版仍不能进游戏**。
+
+> CI JDK 8 来源更正（仅末尾追加，不改写上文历史段）：`actions/setup-java@v4` 的 Temurin 在 macOS arm64 不提供 JDK 8（最低 11），`Setup JDK 8 for patched Java launchers (R3)` 改为 `actions/setup-java@v5` + `distribution: zulu`（Zulu 8 支持 macOS ARM64），`build-java-bridge.sh` 与 manifest `jdk` 同步改为 Zulu 8；`javac -source 8 -target 8 -XDignore.symbol.file`、major 52 校验与「未真机验证，本版仍不能进游戏」口径不变。
