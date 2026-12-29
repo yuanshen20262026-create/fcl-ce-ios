@@ -378,7 +378,8 @@ jobs:
           (cd build/java-verify && jar -xf "$GITHUB_WORKSPACE/runtime-build/runtime/bridge/fclce-pojav-launcher.jar" \
             net/kdt/pojavlaunch/PojavLauncher.class)
           for cls in org/lwjgl/glfw/GLFW.class org/lwjgl/glfw/CallbackBridge.class net/kdt/pojavlaunch/PojavLauncher.class; do
-            javap -verbose -cp build/java-verify "${cls%.class}" | grep -q "major version: 52"
+            javap -verbose -cp build/java-verify "${cls%.class}" > build/java-verify/verbose.txt
+            grep -q "major version: 52" build/java-verify/verbose.txt
           done
           javap -s -p -cp build/java-verify org.lwjgl.glfw.CallbackBridge > build/java-verify/callback.txt
           grep -Fq "(ILjava/lang/String;)Ljava/lang/String;" build/java-verify/callback.txt
@@ -390,7 +391,8 @@ jobs:
             echo "错误：缺少 libawt_xawt.dylib"
             exit 1
           fi
-          nm -gU "$AWT_DYLIB" | grep -q "_Java_java_awt_AWTEvent_initIDs$"
+          nm -gU "$AWT_DYLIB" > build/java-verify/awt_exports.txt
+          grep -q "_Java_java_awt_AWTEvent_initIDs$" build/java-verify/awt_exports.txt
           for jre in java-8-openjdk java-17-openjdk java-21-openjdk java-25-openjdk; do
             cp "$AWT_DYLIB" "runtime-build/runtime/java_runtimes/${jre}/lib/libawt_xawt.dylib"
           done

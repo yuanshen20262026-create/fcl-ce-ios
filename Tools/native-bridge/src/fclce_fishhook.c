@@ -17,7 +17,8 @@
  *
  * 上游 Amethyst-iOS Natives/external/fishhook 为 git submodule，固定 commit 归档中为空，
  * 故 R2.3 以本文件替代，仅重绑 open / abort / exit 三个 C 符号。
- * 通过 LC_DYSYMTAB.indirectsymoff 正确索引间接符号表，并恢复原始页保护位。
+ * 通过 LC_DYSYMTAB.indirectsymoff 正确索引间接符号表，
+ * 用 vm_region_64 只读查询原页保护位，再用 mprotect 临时加写权限并恢复原保护位。
  * 未真机验证，本版仍不能进游戏。
  */
 #include "fclce_fishhook.h"
@@ -27,10 +28,13 @@
 #include <string.h>
 
 #if defined(__APPLE__)
+#include <mach/mach_init.h>
+#include <mach/mach_port.h>
+#include <mach/vm_map.h>
+#include <mach/vm_region.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
-#include <mach/vm_map.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -48,20 +52,28 @@ static int fclce_aligned_range(void *ptr, size_t size, uintptr_t *start, size_t 
     return 0;
 }
 
-/** 查询当前页保护位（vm_protect set_maximum=FALSE 返回当前保护，不改变权限）。 */
+/** 用 vm_region_64 只读查询页保护位（不修改权限）；写权限的临时授予/恢复均由 mprotect 完成。 */
 static int fclce_query_prot(void *ptr, size_t size, int *outProt) {
     uintptr_t start = 0;
     size_t span = 0;
     if (fclce_aligned_range(ptr, size, &start, &span) != 0) {
         return -1;
     }
-    vm_prot_t prot = VM_PROT_READ;
-    kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)start, (vm_size_t)span,
-                                  FALSE, &prot);
+    vm_address_t address = (vm_address_t)start;
+    vm_size_t regionSize = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t infoCount = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t objectName = MACH_PORT_NULL;
+    kern_return_t kr = vm_region_64(mach_task_self(), &address, &regionSize,
+                                    VM_REGION_BASIC_INFO_64,
+                                    (vm_region_info_t)&info, &infoCount, &objectName);
+    if (objectName != MACH_PORT_NULL) {
+        (void)mach_port_deallocate(mach_task_self(), objectName);
+    }
     if (kr != KERN_SUCCESS) {
         return -1;
     }
-    *outProt = (int)prot;
+    *outProt = (int)info.protection;
     return 0;
 }
 
