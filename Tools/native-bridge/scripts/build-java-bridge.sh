@@ -53,13 +53,21 @@ if ! command -v "$JAVAC" >/dev/null 2>&1; then
   echo "错误：找不到 ${JAVAC}；CI 需 actions/setup-java@v5 安装 Zulu 8"
   exit 1
 fi
-JAVAC_VERSION="$("$JAVAC" -version 2>&1)"
-echo "编译器：${JAVAC_VERSION}"
+JAVAC_VERSION_OUTPUT="$("$JAVAC" -version 2>&1)"
+echo "编译器：${JAVAC_VERSION_OUTPUT}"
+# 稳健提取纯版本号（`javac -version` 输出带 `javac ` 前缀，如 `javac 1.8.0_514`）。
+# 注意 macOS bash 3.2 + set -euo pipefail：一律先拿到变量再做 sed，不写 `| grep -q`。
+JAVAC_VERSION="$(printf '%s\n' "$JAVAC_VERSION_OUTPUT" | sed -n 's/.*javac[[:space:]][[:space:]]*\([0-9][0-9._]*\).*/\1/p' | tail -n 1)"
+if [ -z "$JAVAC_VERSION" ]; then
+  # 万一输出格式异常（无 `javac ` 前缀），退回原始输出，仍会走非 JDK 8 分支并打印实测值。
+  JAVAC_VERSION="$JAVAC_VERSION_OUTPUT"
+fi
+echo "编译器版本号：${JAVAC_VERSION}"
 case "$JAVAC_VERSION" in
   1.8.0*) ;;
   *)
     if [ "${FCLCE_ALLOW_NON_JDK8:-0}" != "1" ]; then
-      echo "错误：需要 JDK 8（javac 1.8.0_*）以保证 sun.font/com.apple.eawt 内部 API 可用；实测 ${JAVAC_VERSION}"
+      echo "错误：需要 JDK 8（javac 1.8.0_*）以保证 sun.font/com.apple.eawt 内部 API 可用；实测 ${JAVAC_VERSION_OUTPUT}"
       echo "      CI 使用 actions/setup-java@v5 distribution=zulu java-version=8"
       exit 1
     fi
