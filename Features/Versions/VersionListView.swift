@@ -10,6 +10,8 @@ struct VersionListView: View {
     @State private var newTitle = ""
     /// P0-3：新建实例时必须能填写「游戏版本」，且要与 .minecraft/versions/ 下的目录名一致。
     @State private var newVersion = "1.20.1"
+    /// 新建实例失败原因（校验提示 / 保存异常），在 sheet 内如实显示，不静默失败。
+    @State private var addError = ""
 
     private var visibleProfiles: [LauncherProfile] {
         let normalized = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -62,7 +64,10 @@ struct VersionListView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
-                        Button("新建实例") { showAdd = true }
+                        Button("新建实例") {
+                            addError = ""
+                            showAdd = true
+                        }
                         Button("安装版本") { showInstall = true }
                     } label: {
                         Image(systemName: "plus")
@@ -94,6 +99,11 @@ struct VersionListView: View {
                 }
                 Section {
                     Button("创建") { createProfile() }
+                    if !addError.isEmpty {
+                        Text(addError)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
             .navigationTitle("新建实例")
@@ -106,10 +116,19 @@ struct VersionListView: View {
     }
 
     /// P0-3：按用户填写的名称与游戏版本创建实例（directoryName 约定与 `sample` 一致：等于 identifier）。
+    /// 校验失败 / 保存异常都在 sheet 内给出明确中文原因，不静默失败。
     private func createProfile() {
+        addError = ""
         let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedVersion = newVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty, !trimmedVersion.isEmpty else { return }
+        guard !trimmedTitle.isEmpty else {
+            addError = "请填写实例名称"
+            return
+        }
+        guard !trimmedVersion.isEmpty else {
+            addError = "请填写游戏版本号，如 1.16.5"
+            return
+        }
         let identifier = UUID().uuidString
         let profile = LauncherProfile(
             identifier: identifier,
@@ -120,9 +139,18 @@ struct VersionListView: View {
             createdAt: Date(),
             remark: ""
         )
-        try? container.profileStore.save(profile)
+        do {
+            try container.profileStore.save(profile)
+        } catch let error as FclError {
+            addError = "创建失败：\(error.reason)；未真机验证，本版仍不能进游戏"
+            return
+        } catch {
+            addError = "创建失败：\(error.localizedDescription)；未真机验证，本版仍不能进游戏"
+            return
+        }
         newTitle = ""
         newVersion = "1.20.1"
+        addError = ""
         showAdd = false
     }
 }

@@ -41,14 +41,30 @@ enum MinecraftArchiveImporter {
         case empty
     }
 
-    /// `.minecraft` 根目录下允许出现的顶层条目名集合（用于拒绝多套一层的装箱结构）。
+    /// `.minecraft` 根目录下常见的顶层条目名集合（正式内容 + 常见启动器/模组元数据）。
+    /// 用途：
+    /// 1) 判定「整包多套一层」（如 `mc/.minecraft/...`、`minecraft/versions/...`）；
+    /// 2) 命中白名单外的首段只作 warning 提示，不阻断导入（真实 `.minecraft` 顶层很杂）。
     static let minecraftTopLevelEntries: Set<String> = [
+        // 正式内容
         "versions", "libraries", "assets", "saves", "mods", "resourcepacks", "shaderpacks",
-        "config", "logs", "crash-reports", "screenshots", "texturepacks",
-        "options.txt", "optionsshaders.txt", "launcher_profiles.json",
-        "launcher_accounts.json", "realms_persistence.json",
-        "servers.dat", "usercache.json", "usernamecache.json", "pack.mcmeta", "client.jar"
+        "config", "defaultconfigs", "kubejs", "schematics", "texturepacks", "datapacks",
+        "options.txt", "optionsshaders.txt", "servers.dat", "usercache.json", "usernamecache.json",
+        "realms_persistence.json", "launcher_profiles.json", "launcher_profiles_microsoft_store.json",
+        "launcher_accounts.json", "hmclversion.cfg", "pack.mcmeta", "client.jar",
+        // 运行期常见目录/文件
+        "logs", "crash-reports", "debug", "screenshots", "tlauncher_profiles.json",
+        "icons", "natives", "versions_backup", "libraries_backup",
+        // 模组加载器/启动器常见隐藏目录（压缩工具可能保留）
+        ".fabric", ".mixin.out", ".forge", ".quilt", ".optifine"
     ]
+
+    /// 归一首段列表：取每个有效条目按 `/` 分割的第一段（供顶层判定与未知条目提示共用）。
+    static func topLevelSegments(ofEntryNames names: [String]) -> [String] {
+        return names.map { entry in
+            return entry.split(separator: "/", maxSplits: 1).first.map(String.init) ?? entry
+        }
+    }
 
     /// 导入报告：写入统计 + 版本目录 + 缺项提示（报告只含统计与路径，不含任何凭据）。
     struct Report {
@@ -79,21 +95,23 @@ enum MinecraftArchiveImporter {
     }
 
     /// 判定解压目标（纯函数）。
-    /// - 全部有效条目都以 `.minecraft/` 开头 → `.applicationSupport`；
-    /// - 全部有效条目的顶层首段都属于 `.minecraft` 正式内容（versions/libraries/assets 等）→ `.minecraftRoot`；
-    /// - 其余（如 `mc/.minecraft/...`、`minecraft/versions/...` 多套一层）→ `.unsupportedTopLevel(prefix:)`；
-    /// - 没有有效条目（空 zip / 只有目录与垃圾条目）→ `.empty`。
+    /// - 没有有效条目（空 zip / 只有目录与垃圾条目）→ `.empty`；
+    /// - 全部有效条目以 `.minecraft/` 开头 → `.applicationSupport`；
+    /// - 所有有效条目共享同一首段 X 且 X 不在 `.minecraft` 内容白名单内（如 `mc/.minecraft/...`、
+    ///   `minecraft/versions/...`、单文件 `mc/options.txt`）→ `.unsupportedTopLevel(prefix: X)`；
+    /// - 其余 → `.minecraftRoot`（白名单外的首段不阻断，由 `importArchive` 追加 warning 提示）。
     static func resolveDestination(forEntryNames names: [String]) -> Resolution {
         let meaningful = meaningfulEntries(names)
         guard !meaningful.isEmpty else { return .empty }
         if meaningful.allSatisfy({ $0 == ".minecraft" || $0.hasPrefix(".minecraft/") }) {
             return .applicationSupport
         }
-        let firstSegments: [String] = meaningful.map { entry in
-            return entry.split(separator: "/", maxSplits: 1).first.map(String.init) ?? entry
-        }
-        if let unknown = firstSegments.first(where: { !minecraftTopLevelEntries.contains($0) }) {
-            return .unsupportedTopLevel(prefix: unknown)
+        let firstSegments = topLevelSegments(ofEntryNames: meaningful)
+        let uniqueFirstSegments = Array(Set(firstSegments))
+        if uniqueFirstSegments.count == 1,
+           let only = uniqueFirstSegments.first,
+           !minecraftTopLevelEntries.contains(only) {
+            return .unsupportedTopLevel(prefix: only)
         }
         return .minecraftRoot
     }
@@ -146,8 +164,21 @@ enum MinecraftArchiveImporter {
             let prefixText = prefix.isEmpty ? "（未能识别）" : "\(prefix)/"
             return .failure(FclError.make(
                 "MC_IMPORT_UNSUPPORTED_TOP_LEVEL",
-                "ZIP 顶层结构不是 .minecraft/ 也不是 versions/ 等（检测到顶层：\(prefixText)）：请直接压缩 .minecraft 文件夹本身，或进入 .minecraft 内全选 versions/libraries/assets 后压缩再导入；\(honestNote)"
+                "ZIP 顶层结构不是 .minecraft/ 也不是 versions 等内容（检测到所有条目都在同一顶层目录：\(prefixText)）：请直接压缩 .minecraft 文件夹本身，或进入 .minecraft 内全选 versions/libraries/assets 后压缩再导入；\(honestNote)"
             ))
+        }
+
+        // 1.1) `.minecraft` 根目录模式：白名单外的顶层首段不阻断，只作 warning 如实提示。
+        if destinationKind == .minecraftRoot {
+            let unknownTopLevel = Array(Set(
+                topLevelSegments(ofEntryNames: meaningfulEntries(entries))
+                    .filter { !minecraftTopLevelEntries.contains($0) }
+            )).sorted()
+            if !unknownTopLevel.isEmpty {
+                let preview = unknownTopLevel.prefix(8).joined(separator: "、")
+                let suffix = unknownTopLevel.count > 8 ? " 等 \(unknownTopLevel.count) 项" : ""
+                warnings.append("检测到额外/未知顶层条目：\(preview)\(suffix)（仍按 .minecraft 内容处理）")
+            }
         }
 
         // 2) 解压到目标目录（跳过垃圾条目，路径穿越由 ArchiveService 既有逻辑拦截）。
