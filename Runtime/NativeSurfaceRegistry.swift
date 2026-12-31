@@ -59,7 +59,7 @@ final class NativeSurfaceRegistry {
     private var inputScroll: InputScrollFn? = nil
     private var inputSize: InputSizeFn? = nil
     private var inputCursor: InputCursorFn? = nil
-    private var eglSelfCheck: EglSelfCheckFn? = nil
+    private var eglSelfCheckFn: EglSelfCheckFn? = nil
     private var apiVersion: ApiVersionFn? = nil
     private var prepareJvmEnv: PrepareJvmEnvFn? = nil
     private var validateMemory: ValidateMemoryFn? = nil
@@ -139,7 +139,7 @@ final class NativeSurfaceRegistry {
         self.inputScroll = scrollFn
         self.inputSize = sizeFn
         self.inputCursor = cursorFn
-        self.eglSelfCheck = selftestFn
+        self.eglSelfCheckFn = selftestFn
         self.prepareJvmEnv = resolve("fclce_amethyst_prepare_jvm_env", as: PrepareJvmEnvFn.self)
         self.validateMemory = resolve("fclce_validate_virtual_memory_space", as: ValidateMemoryFn.self)
         self.setErrorHandler = resolve("fclce_set_error_handler", as: SetErrorHandlerFn.self)
@@ -195,10 +195,10 @@ final class NativeSurfaceRegistry {
     /// 真实 EGL 上下文自检：返回 C 侧结构化单行结果，失败如实带出 stage/error。
     /// 不创建 JVM、不启动游戏；调用方须在后台队列调用。
     func eglSelfCheck() -> String {
-        guard load().isLoaded, let eglSelfCheck = eglSelfCheck else {
+        guard load().isLoaded, let selftest = eglSelfCheckFn else {
             return "FCLCE_EGL_SELFTEST_FAIL stage=dylib_load error=not_loaded"
         }
-        guard let cString = eglSelfCheck() else {
+        guard let cString = selftest() else {
             return "FCLCE_EGL_SELFTEST_FAIL stage=dylib_load error=null_result"
         }
         let text = String(cString: cString)
