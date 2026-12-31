@@ -214,6 +214,8 @@ struct LaunchView: View {
                 }
             }
         case .failure(let error):
+            // 用户在系统选择器里点「取消」不是失败，不显示错误文案。
+            if (error as NSError).code == NSUserCancelledError { return }
             importFailed = true
             importMessage = "选择失败：\(error.localizedDescription)"
         }

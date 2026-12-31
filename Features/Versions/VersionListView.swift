@@ -8,6 +8,8 @@ struct VersionListView: View {
     @State private var keyword = ""
     @State private var onlyFavorites = false
     @State private var newTitle = ""
+    /// P0-3：新建实例时必须能填写「游戏版本」，且要与 .minecraft/versions/ 下的目录名一致。
+    @State private var newVersion = "1.20.1"
 
     private var visibleProfiles: [LauncherProfile] {
         let normalized = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -79,16 +81,19 @@ struct VersionListView: View {
         NavigationView {
             Form {
                 Section("实例名称") {
-                    TextField("例如：生存 1.20.1", text: $newTitle)
+                    TextField("例如：生存 1.16.5", text: $newTitle)
                 }
                 Section {
-                    Button("创建") {
-                        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        try? container.profileStore.save(.sample(title: trimmed))
-                        newTitle = ""
-                        showAdd = false
-                    }
+                    TextField("版本号（如 1.16.5）", text: $newVersion)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    Text("游戏版本")
+                } footer: {
+                    Text("版本号须与 .minecraft/versions/ 下的目录名一致（例如导入 versions/1.16.5 后填 1.16.5）；启动前会校验 versions/<版本>/ 与 <版本>.json。未真机验证，本版仍不能进游戏。")
+                }
+                Section {
+                    Button("创建") { createProfile() }
                 }
             }
             .navigationTitle("新建实例")
@@ -98,5 +103,26 @@ struct VersionListView: View {
                 }
             }
         }
+    }
+
+    /// P0-3：按用户填写的名称与游戏版本创建实例（directoryName 约定与 `sample` 一致：等于 identifier）。
+    private func createProfile() {
+        let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedVersion = newVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty, !trimmedVersion.isEmpty else { return }
+        let identifier = UUID().uuidString
+        let profile = LauncherProfile(
+            identifier: identifier,
+            title: trimmedTitle,
+            minecraftVersion: trimmedVersion,
+            loader: .plain,
+            directoryName: identifier,
+            createdAt: Date(),
+            remark: ""
+        )
+        try? container.profileStore.save(profile)
+        newTitle = ""
+        newVersion = "1.20.1"
+        showAdd = false
     }
 }

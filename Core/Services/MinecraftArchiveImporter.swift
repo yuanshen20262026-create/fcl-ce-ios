@@ -29,6 +29,27 @@ enum MinecraftArchiveImporter {
         }
     }
 
+    /// 顶层结构判定结果（比 `Destination` 多出「空」与「不支持」两种需明确报错的情况）。
+    enum Resolution: Equatable {
+        /// 全部有效条目以 `.minecraft/` 开头 → 解到 Application Support 根。
+        case applicationSupport
+        /// 全部有效条目的顶层首段都属于 `.minecraft` 正式内容（versions/libraries/assets 等）→ 解到 .minecraft 根。
+        case minecraftRoot
+        /// 顶层不是 `.minecraft/` 也不是 `versions/` 等内容（如 `mc/.minecraft/...`、`minecraft/versions/...`）。
+        case unsupportedTopLevel(prefix: String)
+        /// 没有任何有效条目（空 zip / 只有目录与垃圾条目）。
+        case empty
+    }
+
+    /// `.minecraft` 根目录下允许出现的顶层条目名集合（用于拒绝多套一层的装箱结构）。
+    static let minecraftTopLevelEntries: Set<String> = [
+        "versions", "libraries", "assets", "saves", "mods", "resourcepacks", "shaderpacks",
+        "config", "logs", "crash-reports", "screenshots", "texturepacks",
+        "options.txt", "optionsshaders.txt", "launcher_profiles.json",
+        "launcher_accounts.json", "realms_persistence.json",
+        "servers.dat", "usercache.json", "usernamecache.json", "pack.mcmeta", "client.jar"
+    ]
+
     /// 导入报告：写入统计 + 版本目录 + 缺项提示（报告只含统计与路径，不含任何凭据）。
     struct Report {
         var destination: Destination = .minecraftRoot
@@ -59,13 +80,22 @@ enum MinecraftArchiveImporter {
 
     /// 判定解压目标（纯函数）。
     /// - 全部有效条目都以 `.minecraft/` 开头 → `.applicationSupport`；
-    /// - 否则（顶层就是 `versions/`、`libraries/` 等）→ `.minecraftRoot`；
-    /// - 没有有效条目（空 zip / 只有目录与垃圾条目）→ nil（调用方须报明确失败）。
-    static func resolveDestination(forEntryNames names: [String]) -> Destination? {
+    /// - 全部有效条目的顶层首段都属于 `.minecraft` 正式内容（versions/libraries/assets 等）→ `.minecraftRoot`；
+    /// - 其余（如 `mc/.minecraft/...`、`minecraft/versions/...` 多套一层）→ `.unsupportedTopLevel(prefix:)`；
+    /// - 没有有效条目（空 zip / 只有目录与垃圾条目）→ `.empty`。
+    static func resolveDestination(forEntryNames names: [String]) -> Resolution {
         let meaningful = meaningfulEntries(names)
-        guard !meaningful.isEmpty else { return nil }
-        let allUnderMinecraft = meaningful.allSatisfy { $0.hasPrefix(".minecraft/") }
-        return allUnderMinecraft ? .applicationSupport : .minecraftRoot
+        guard !meaningful.isEmpty else { return .empty }
+        if meaningful.allSatisfy({ $0 == ".minecraft" || $0.hasPrefix(".minecraft/") }) {
+            return .applicationSupport
+        }
+        let firstSegments: [String] = meaningful.map { entry in
+            return entry.split(separator: "/", maxSplits: 1).first.map(String.init) ?? entry
+        }
+        if let unknown = firstSegments.first(where: { !minecraftTopLevelEntries.contains($0) }) {
+            return .unsupportedTopLevel(prefix: unknown)
+        }
+        return .minecraftRoot
     }
 
     // MARK: - 导入主流程
@@ -101,10 +131,22 @@ enum MinecraftArchiveImporter {
         case .failure(let error):
             return .failure(error)
         }
-        guard let destinationKind = resolveDestination(forEntryNames: entries) else {
+        let destinationKind: Destination
+        switch resolveDestination(forEntryNames: entries) {
+        case .applicationSupport:
+            destinationKind = .applicationSupport
+        case .minecraftRoot:
+            destinationKind = .minecraftRoot
+        case .empty:
             return .failure(FclError.make(
                 "MC_IMPORT_EMPTY",
                 "ZIP 内没有可导入的文件条目（可能是空压缩包，或只含目录/__MACOSX/.DS_Store 等垃圾条目）；\(honestNote)"
+            ))
+        case .unsupportedTopLevel(let prefix):
+            let prefixText = prefix.isEmpty ? "（未能识别）" : "\(prefix)/"
+            return .failure(FclError.make(
+                "MC_IMPORT_UNSUPPORTED_TOP_LEVEL",
+                "ZIP 顶层结构不是 .minecraft/ 也不是 versions/ 等（检测到顶层：\(prefixText)）：请直接压缩 .minecraft 文件夹本身，或进入 .minecraft 内全选 versions/libraries/assets 后压缩再导入；\(honestNote)"
             ))
         }
 

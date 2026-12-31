@@ -311,6 +311,8 @@ struct GameSurfaceView: View {
         guard !launchStarted, let context = launchContext else { return }
         launchStarted = true
         launchCancelled = false
+        // 先触发 dylib 加载（重复调用安全），便于超时时能如实区分「未加载/加载失败」。
+        _ = NativeSurfaceRegistry.shared.load()
         launchPhase = .waitingSurface
         launchStatusText = "正在启动…（等待游戏表面 CAMetalLayer 注册，最多约 1.5 秒）"
         pollSurfaceAndLaunch(context: context, attemptsLeft: surfacePollAttempts)
@@ -327,7 +329,7 @@ struct GameSurfaceView: View {
         }
         guard attemptsLeft > 0 else {
             launchPhase = .failed
-            launchStatusText = "启动失败：等待游戏表面（CAMetalLayer）注册超时（约 1.5 秒），未调用 LaunchService.launch；未真机验证，本版仍不能进游戏"
+            launchStatusText = "启动失败：等待游戏表面（CAMetalLayer）注册超时（约 1.5 秒；原生桥状态：\(NativeSurfaceRegistry.shared.loadStatus.displayText)），未调用 LaunchService.launch；未真机验证，本版仍不能进游戏"
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + surfacePollInterval) {
