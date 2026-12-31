@@ -506,6 +506,10 @@ jobs:
           set -euo pipefail
           mkdir -p build
           APP="build/ipa/Payload/FCL-CE.app"
+          # 注意：后续 (cd build/payload-java-verify && jar -xf "$RT/...") 会在子 shell 内改变工作目录，
+          # 相对路径 $RT 会被解析成 build/payload-java-verify/build/ipa/... 导致找不到 jar；
+          # 这里把 APP 规范化为绝对路径（RT 随之绝对化），其余引用保持仓库根相对路径即可。
+          APP="$(cd "$APP" && pwd)"
           RT="$APP/Runtime"
 
           echo "=== JRE 校验（4 套） ==="
