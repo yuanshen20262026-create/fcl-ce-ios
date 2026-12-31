@@ -1,15 +1,39 @@
 import SwiftUI
 import UIKit
 
+/// 启动页（LaunchView）传给游戏页（GameSurfaceView）的启动上下文。
+/// 说明：`fullScreenCover` 的内容**不自动继承** `environmentObject`，因此这里显式传参
+/// （`ProfileStore` / `AccountStore` 为引用类型，`LaunchOptions` 为值类型，均无需环境对象）。
+struct GameLaunchContext: Identifiable {
+    /// `fullScreenCover(item:)` 的身份标识（`let` + 默认值，不进入 memberwise init）。
+    let id = UUID()
+    /// 所选实例 ID（`LaunchView.selectedProfileId`）。
+    var profileId: String
+    /// 实例仓库（引用类型，供 `LaunchService.launch` 查找实例与 `markLaunched`）。
+    var profiles: ProfileStore
+    /// 账户仓库（可为 nil：无账户离线启动）。
+    var accountStore: AccountStore?
+    /// 启动参数（`container.configStore.configuration.launchOptions`）。
+    var options: LaunchOptions
+}
+
 /// v0.3.7 R3 / T05：SwiftUI 游戏页（承载 GameSurfaceHostingView(.nativeBridgeGame) +
 /// 触控输入层 + 虚拟摇杆 + 快捷键 + 退出按钮）。
 ///
 /// 输入链：`GameSurfaceInputController` → `InputBridge.attachGameInputSink` →
 /// `NativeSurfaceRegistry.fclce_amethyst_input_*` → `CallbackBridge_nativeSend*` →
 /// `GLFW_invoke_*` → Minecraft 输入队列。
+///
+/// 启动链（P0-1 修复）：`onAppear` → 等待 `NativeSurfaceRegistry.shared.hasCurrentSurface`
+/// （由 `GameSurfaceHostingView.makeUIView` 调用 `register(layer:width:height:)` 置位，主线程短轮询上限约 1.5 秒）
+/// → 检查 `.minecraft/versions/<实例版本号>/` → `LaunchService.shared.launch(...)` →
+/// `RuntimeBridge.startGame`（JLI_Launch → PojavLauncher.main），结果用 `@State` 文案如实显示。
+///
 /// **未真机验证、本版仍不能进游戏**：只有用户按 `docs/NATIVE_BRIDGE_PORT_PLAN.md` §6.3
 /// 清单在侧载 + JIT 真机跑通后，才允许升级能力位与文案。
 struct GameSurfaceView: View {
+    /// 启动页传入的启动上下文；为 nil 时只展示表面与输入层，不自动启动。
+    var launchContext: GameLaunchContext? = nil
     /// 期望绑定的渲染后端名（R3 固定 libgl4es_114.dylib）。
     var rendererName: String = "libgl4es_114.dylib"
     /// 可选遥测对象，用于外部读取表面尺寸与状态。
@@ -24,11 +48,35 @@ struct GameSurfaceView: View {
     @State private var bridgeStatus: String = "Amethyst 原生桥尚未加载；未真机验证，本版仍不能进游戏"
     @State private var showControlsHint: Bool = true
 
+    // v0.3.7 P0-1：启动流程状态（全部只在主线程修改）。
+    /// `onAppear` 可能多次触发，用该标志位保证只启动一次；页面关闭后不自动重启。
+    @State private var launchStarted: Bool = false
+    /// 页面已关闭/已点退出：轮询与后续启动立即放弃，避免退出后又拉起 JLI。
+    @State private var launchCancelled: Bool = false
+    /// 启动阶段（决定进度指示与文案颜色）。
+    @State private var launchPhase: LaunchPhase = .idle
+    /// 启动结果/失败文案（失败必显示 `error.reason`）。
+    @State private var launchStatusText: String = ""
+
     private let joystickRadius: CGFloat = 48
+    /// 等待 CAMetalLayer 注册的最长轮询次数（每次 0.1 秒，合计约 1.5 秒）。
+    private let surfacePollAttempts: Int = 15
+    private let surfacePollInterval: TimeInterval = 0.1
+
+    /// 启动阶段。
+    private enum LaunchPhase: Equatable {
+        case idle
+        case waitingSurface
+        case launching
+        case succeeded
+        case failed
+    }
 
     var body: some View {
         VStack(spacing: 8) {
+            headerBar
             banner
+            launchStatusBanner
             surfaceStack
             touchControls
             Text("R3 输入链代码就绪（手势 / 摇杆 / 快捷键 → fclce_amethyst_input_* → CallbackBridge_nativeSend* → GLFW_invoke_*）；未真机验证，本版仍不能进游戏。")
@@ -43,31 +91,80 @@ struct GameSurfaceView: View {
         .padding(8)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .onAppear { performAppear() }
-        .onDisappear { inputController.detach() }
+        .onDisappear {
+            launchCancelled = true
+            inputController.detach()
+        }
     }
 
     // MARK: - 子视图
 
+    /// 全屏页顶部标题条（全屏展示时没有导航栏，给出页面标题与关闭入口）。
+    private var headerBar: some View {
+        HStack {
+            Text("R3 游戏表面（未真机验证，本版仍不能进游戏）")
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            Button {
+                exitGameSurface()
+            } label: {
+                Label("退出", systemImage: "xmark.circle")
+                    .font(.caption)
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
     private var banner: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("R3 游戏表面（未真机验证，本版仍不能进游戏）")
-                    .font(.subheadline.weight(.semibold))
+                Text("Amethyst 原生桥状态")
+                    .font(.caption.weight(.medium))
                 Text(bridgeStatus)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
             Spacer()
-            Button {
-                Task { await RuntimeBridge.shared.stop() }
-                JliGameLauncher.shared.terminate()
-                onExit?()
-            } label: {
-                Label("退出", systemImage: "xmark.circle")
-                    .font(.caption)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 启动阶段与结果文案（失败必须可见，显示 `error.reason`）。
+    @ViewBuilder
+    private var launchStatusBanner: some View {
+        if !launchStatusText.isEmpty {
+            HStack(alignment: .top, spacing: 8) {
+                if isLaunching {
+                    ProgressView()
+                }
+                Text(launchStatusText)
+                    .font(.footnote)
+                    .foregroundStyle(launchStatusColor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.bordered)
+            .padding(8)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private var isLaunching: Bool {
+        switch launchPhase {
+        case .waitingSurface, .launching:
+            return true
+        case .idle, .succeeded, .failed:
+            return false
+        }
+    }
+
+    private var launchStatusColor: Color {
+        switch launchPhase {
+        case .failed:
+            return .orange
+        case .succeeded:
+            return .primary
+        case .idle, .waitingSurface, .launching:
+            return .secondary
         }
     }
 
@@ -197,6 +294,101 @@ struct GameSurfaceView: View {
             width: rawW - (rawW % 2),
             height: rawH - (rawH % 2)
         )
+        beginLaunchIfNeeded()
+    }
+
+    /// 点击退出：保持既有行为（协作式 stop + 结束常驻 JLI + 关闭全屏页），并阻止后续自动重启。
+    private func exitGameSurface() {
+        launchCancelled = true
+        launchStarted = true
+        Task { await RuntimeBridge.shared.stop() }
+        JliGameLauncher.shared.terminate()
+        onExit?()
+    }
+
+    /// 进入页面后只启动一次：等表面就绪再调 `LaunchService.launch`。
+    private func beginLaunchIfNeeded() {
+        guard !launchStarted, let context = launchContext else { return }
+        launchStarted = true
+        launchCancelled = false
+        launchPhase = .waitingSurface
+        launchStatusText = "正在启动…（等待游戏表面 CAMetalLayer 注册，最多约 1.5 秒）"
+        pollSurfaceAndLaunch(context: context, attemptsLeft: surfacePollAttempts)
+    }
+
+    /// 主线程短轮询 `NativeSurfaceRegistry.shared.hasCurrentSurface`（上限约 1.5 秒）。
+    /// 说明：`hasCurrentSurface` 内部会 `load()`，因此不依赖外部先调 `load()`；
+    /// 表面本身由 `GameSurfaceHostingView.makeUIView` 调 `register(layer:width:height:)` 注册。
+    private func pollSurfaceAndLaunch(context: GameLaunchContext, attemptsLeft: Int) {
+        guard !launchCancelled else { return }
+        if NativeSurfaceRegistry.shared.hasCurrentSurface {
+            performLaunch(context: context)
+            return
+        }
+        guard attemptsLeft > 0 else {
+            launchPhase = .failed
+            launchStatusText = "启动失败：等待游戏表面（CAMetalLayer）注册超时（约 1.5 秒），未调用 LaunchService.launch；未真机验证，本版仍不能进游戏"
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + surfacePollInterval) {
+            self.pollSurfaceAndLaunch(context: context, attemptsLeft: attemptsLeft - 1)
+        }
+    }
+
+    /// 表面就绪后执行启动：先做 `.minecraft/versions/<版本>/` 排障前置检查，再调 `LaunchService.launch`。
+    private func performLaunch(context: GameLaunchContext) {
+        guard !launchCancelled else { return }
+        let layout = MinecraftDirectoryLayout.defaultLayout
+        guard let profile = context.profiles.list().first(where: { $0.identifier == context.profileId }) else {
+            launchPhase = .failed
+            launchStatusText = "启动失败：找不到所选实例（id=\(context.profileId)），请回到「启动」页重新选择实例；未真机验证，本版仍不能进游戏"
+            return
+        }
+        let versionDirectory = layout.versionDirectory(profile.minecraftVersion)
+        guard FileManager.default.fileExists(atPath: versionDirectory.path) else {
+            launchPhase = .failed
+            launchStatusText = "启动失败：未找到 .minecraft/versions/\(profile.minecraftVersion)/，请先通过启动页导入 .minecraft（zip），并在「版本」页确认实例版本号与之一致（当前实例版本：\(profile.minecraftVersion)）；未真机验证，本版仍不能进游戏"
+            return
+        }
+        let versionJSON = layout.versionJsonURL(profile.minecraftVersion)
+        guard FileManager.default.fileExists(atPath: versionJSON.path) else {
+            launchPhase = .failed
+            launchStatusText = "启动失败：未找到版本描述 .minecraft/versions/\(profile.minecraftVersion)/\(versionJSON.lastPathComponent)，请重新导入 .minecraft（zip）或在「版本」页修正实例；未真机验证，本版仍不能进游戏"
+            return
+        }
+        launchPhase = .launching
+        launchStatusText = "正在启动…（LaunchService.launch → RuntimeBridge.startGame → JLI_Launch）"
+        Task {
+            let result = await LaunchService.shared.launch(
+                profileId: context.profileId,
+                profiles: context.profiles,
+                options: context.options,
+                accountStore: context.accountStore
+            )
+            let outcomeText: String
+            let succeeded: Bool
+            switch result {
+            case .success(.nativeBridgeLaunchRequested(let text)):
+                outcomeText = "启动链路结果：\(text)"
+                succeeded = true
+            case .success(.jitGuidanceRequired(let guidance)):
+                outcomeText = "需要 JIT：\(guidance)；未真机验证，本版仍不能进游戏"
+                succeeded = false
+            case .success(.runtimeNotIntegrated):
+                outcomeText = "仅启动器模式：命令已拼装，未执行游戏（运行时未集成）；未真机验证，本版仍不能进游戏"
+                succeeded = false
+            case .failure(let error):
+                outcomeText = "启动失败：\(error.reason)"
+                succeeded = false
+            }
+            await MainActor.run {
+                self.launchPhase = succeeded ? .succeeded : .failed
+                self.launchStatusText = outcomeText
+                if succeeded {
+                    try? context.profiles.markLaunched(identifier: context.profileId)
+                }
+            }
+        }
     }
 
     private func clampedOffset(_ translation: CGSize) -> CGSize {

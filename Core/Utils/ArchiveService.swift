@@ -9,7 +9,13 @@ enum ArchiveService {
     private static let endRecordMagic: UInt32 = 0x06054b50
 
     /// 解包 zip 到目标目录，返回所有落盘文件 URL。
-    static func unpack(zip source: URL, to destination: URL) -> Result<[URL], FclError> {
+    /// - Parameter skippingJunkEntries: 为 true 时跳过 `__MACOSX/`、`.DS_Store`、`._*`、`Thumbs.db`
+    ///   等系统垃圾条目（`.minecraft` zip 导入使用；默认 false 保持既有调用方语义不变）。
+    static func unpack(
+        zip source: URL,
+        to destination: URL,
+        skippingJunkEntries: Bool = false
+    ) -> Result<[URL], FclError> {
         let data: Data
         do {
             data = try Data(contentsOf: source)
@@ -42,8 +48,9 @@ enum ArchiveService {
             }
             centralOffset += 46 + nameLength + extraLength + commentLength
 
-            // 目录条目或路径穿越条目直接跳过。
+            // 目录条目或路径穿越条目直接跳过；可选的垃圾条目过滤（macOS 资源分支等）。
             if name.hasSuffix("/") || isUnsafePath(name) { continue }
+            if skippingJunkEntries && isJunkEntry(name) { continue }
             guard localOffset + 30 <= data.count,
                   readU32(data, localOffset) == localHeaderMagic else {
                 return .failure(FclError.make("ARCHIVE_BAD_FORMAT", "ZIP 本地文件头损坏"))
@@ -274,6 +281,19 @@ enum ArchiveService {
         } catch {
             return .failure(FclError.make("ARCHIVE_WRITE_FAILED", "ZIP 打包落盘失败", underlying: error))
         }
+    }
+
+    /// 判定 ZIP 条目是否为可忽略的系统垃圾条目（macOS 元数据 / 资源分支 / 缩略图缓存）。
+    /// 规则：路径中包含 `__MACOSX` 目录、文件名为 `.DS_Store` / `Thumbs.db`、或文件名以 `._` 开头。
+    /// 注意：`.minecraft` 本身以点开头，绝不能按「隐藏文件」一刀切，这里只匹配明确的垃圾条目。
+    static func isJunkEntry(_ name: String) -> Bool {
+        let normalized = normalizedEntryName(name)
+        let components = normalized.split(separator: "/").map(String.init)
+        if components.contains("__MACOSX") { return true }
+        guard let last = components.last else { return false }
+        if last == ".DS_Store" || last == "Thumbs.db" { return true }
+        if last.hasPrefix("._") { return true }
+        return false
     }
 
     // MARK: - 私有工具
