@@ -46,6 +46,22 @@ if [ ! -d "$JAVA_APP/src" ] || [ ! -d "$JAVA_APP/libs" ]; then
   exit 1
 fi
 
+# P0（run 52967850743）：统一把路径规范化为绝对路径再进入后续流程。
+# 根因：unpack_jars 会在 `(cd "$dest" && ...)` 子 shell 内解包，若 JAVA_APP 等仍是相对路径
+# （如 native-bridge/amethyst/JavaApp），cd 之后相对路径全部失效。这里先确认目录存在再 cd，
+# 保证 set -euo pipefail 下安全；OUT/BUILD_DIR 先建目录再取绝对路径。
+if [ ! -d "$JAVA_APP" ]; then
+  echo "错误：找不到 JavaApp 目录：$JAVA_APP（请先运行 fetch-amethyst.sh）"
+  exit 1
+fi
+JAVA_APP="$(cd "$JAVA_APP" && pwd)"
+FCLCE_ROOT="$(cd "$FCLCE_ROOT" && pwd)"
+mkdir -p "$OUT" "$BUILD_DIR"
+OUT="$(cd "$OUT" && pwd)"
+BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
+echo "JavaApp 绝对路径: ${JAVA_APP}"
+echo "输出绝对路径: ${OUT}"
+
 JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 JAR="${JAVA_HOME:+$JAVA_HOME/bin/}jar"
 JAVAP="${JAVA_HOME:+$JAVA_HOME/bin/}javap"
@@ -265,21 +281,42 @@ done
 echo "OK  patched GLFW.Functions 的 10 个 pojav* 符号与 C 侧定义一一对应"
 
 # 解包 jar 的公共函数（去掉 META-INF，避免多 jar manifest 冲突）。
+# 注意：`cd "$dest"` 会改变工作目录，因此每个 jar 先转成绝对路径再解包；
+# 缺失 jar 显式报错退出（绝不静默 continue，避免「jar 不存在」被藏起来）。
 unpack_jars() {
   local dest="$1"
   shift
+  local j abs
   mkdir -p "$dest"
-  (cd "$dest" && for j in "$@"; do
-    [ -f "$j" ] || continue
-    "$JAR" -xf "$j"
-  done)
+  for j in "$@"; do
+    if [ ! -f "$j" ]; then
+      echo "错误：缺少 jar：${j}（解包目标：${dest}）"
+      exit 1
+    fi
+    case "$j" in
+      /*) abs="$j" ;;
+      *) abs="$(cd "$(dirname "$j")" && pwd)/$(basename "$j")" ;;
+    esac
+    (cd "$dest" && "$JAR" -xf "$abs")
+  done
   rm -rf "$dest/META-INF"
 }
 
 # 1) fclce-pojav-glfw.jar：libs/lwjgl/*.jar 解包 + patched GLFW/CallbackBridge 覆盖。
+# 先收集 glob 匹配（bash 默认把未匹配 glob 当字面量传入，需显式检查至少有一个 jar）。
 GLFW_JAR_STAGE="$BUILD_DIR/glfw_jar"
 rm -rf "$GLFW_JAR_STAGE"
-unpack_jars "$GLFW_JAR_STAGE" "$JAVA_APP"/libs/lwjgl/*.jar "$JAVA_APP/libs/others/jsr305.jar"
+LWJGL_JARS=()
+for lwjgl_jar in "$JAVA_APP"/libs/lwjgl/*.jar; do
+  if [ -f "$lwjgl_jar" ]; then
+    LWJGL_JARS+=("$lwjgl_jar")
+  fi
+done
+if [ "${#LWJGL_JARS[@]}" -eq 0 ]; then
+  echo "错误：$JAVA_APP/libs/lwjgl/ 下未找到任何 jar（请先运行 fetch-amethyst.sh）"
+  exit 1
+fi
+unpack_jars "$GLFW_JAR_STAGE" "${LWJGL_JARS[@]}" "$JAVA_APP/libs/others/jsr305.jar"
 cp -R "$CLASSES/org/lwjgl/glfw" "$GLFW_JAR_STAGE/org/lwjgl/"
 cp -R "$CLASSES/org/lwjgl/input" "$GLFW_JAR_STAGE/org/lwjgl/"
 cp -R "$CLASSES/android" "$GLFW_JAR_STAGE/"
