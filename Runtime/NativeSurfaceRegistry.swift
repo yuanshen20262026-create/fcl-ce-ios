@@ -68,6 +68,12 @@ final class NativeSurfaceRegistry {
     /// 最近一次加载状态（只读快照）。
     private(set) var loadStatus: LoadStatus = .idle
 
+    /// 最近一次成功注册/同步的表面物理像素尺寸（偶数化；0/0 表示当前无表面）。
+    /// P1（v0.3.8 R4）：由 `GameSurfaceHostingView` 写入，`LaunchService` 与游戏页读取，
+    /// 保证 EGL surface / GLFW window / `cacio.managed.screensize` / 手势像素同一坐标系。
+    private var lastSurfaceWidth: Int = 0
+    private var lastSurfaceHeight: Int = 0
+
     private init() {}
 
     deinit {
@@ -153,12 +159,43 @@ final class NativeSurfaceRegistry {
         return status
     }
 
+    /// 最近一次成功注册的表面尺寸（`nil` 表示尚未注册或已注销）。已在 `lock` 内读取。
+    var registeredSurfaceSize: (width: Int, height: Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard lastSurfaceWidth > 0, lastSurfaceHeight > 0 else { return nil }
+        return (lastSurfaceWidth, lastSurfaceHeight)
+    }
+
+    /// 记录表面尺寸（偶数化；非正值忽略，保持上一次有效尺寸）。
+    private func recordSurfaceSize(width: Int, height: Int) {
+        let evenWidth = width - (width % 2)
+        let evenHeight = height - (height % 2)
+        guard evenWidth > 0, evenHeight > 0 else { return }
+        lock.lock()
+        lastSurfaceWidth = evenWidth
+        lastSurfaceHeight = evenHeight
+        lock.unlock()
+    }
+
+    /// 清空表面尺寸记录（注销后调用）。
+    private func clearSurfaceSize() {
+        lock.lock()
+        lastSurfaceWidth = 0
+        lastSurfaceHeight = 0
+        lock.unlock()
+    }
+
     /// 注册 CAMetalLayer 与偶数物理像素尺寸（供 eglCreateWindowSurface 使用）。
     @discardableResult
     func register(layer: CALayer, width: Int, height: Int) -> Bool {
         guard load().isLoaded, let registerSurface = registerSurface else { return false }
         let opaque = Unmanaged.passUnretained(layer).toOpaque()
-        return registerSurface(opaque, Int32(width), Int32(height)) == 1
+        let registered = registerSurface(opaque, Int32(width), Int32(height)) == 1
+        if registered {
+            recordSurfaceSize(width: width, height: height)
+        }
+        return registered
     }
 
     /// 表面当前是否已在 C 侧注册。
@@ -171,14 +208,22 @@ final class NativeSurfaceRegistry {
     @discardableResult
     func setSurfaceSize(width: Int, height: Int) -> Bool {
         guard load().isLoaded, let setSurfaceSize = setSurfaceSize else { return false }
-        return setSurfaceSize(Int32(width), Int32(height)) == 1
+        let updated = setSurfaceSize(Int32(width), Int32(height)) == 1
+        if updated {
+            recordSurfaceSize(width: width, height: height)
+        }
+        return updated
     }
 
     /// 注销表面引用（不销毁 EGL 上下文，后者由 pojavTerminate 释放）。
     @discardableResult
     func unregister() -> Bool {
         guard load().isLoaded, let unregisterSurface = unregisterSurface else { return false }
-        return unregisterSurface() == 1
+        let unregistered = unregisterSurface() == 1
+        if unregistered {
+            clearSurfaceSize()
+        }
+        return unregistered
     }
 
     /// 仅当 C 侧当前注册的表面就是给定 layer 时才注销，避免多视图并存误清他人表面。
@@ -189,7 +234,11 @@ final class NativeSurfaceRegistry {
         }
         let expected = Unmanaged.passUnretained(layer).toOpaque()
         guard currentSurface() == expected else { return false }
-        return unregisterSurface() == 1
+        let unregistered = unregisterSurface() == 1
+        if unregistered {
+            clearSurfaceSize()
+        }
+        return unregistered
     }
 
     /// 真实 EGL 上下文自检：返回 C 侧结构化单行结果，失败如实带出 stage/error。

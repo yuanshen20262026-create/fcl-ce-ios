@@ -172,6 +172,10 @@ final class MetalSurface: UIView {
     }
     /// 遥测接收者（弱持有，避免循环引用）。
     weak var telemetry: MetalSurfaceTelemetry?
+
+    /// 布局变化回调（主线程；仅在 bounds 非零时触发）。
+    /// P1（v0.3.8 R4）：供 `GameSurfaceHostingView` 在子视图实际尺寸变化时同步表面像素尺寸。
+    var onLayoutChange: ((CGRect, CGFloat) -> Void)? = nil
     /// 输入驱动的立方体旋转状态（仅作用于 M4 几何自检，未注入游戏）。
     var inputRotation: CubeRotationState = .automatic {
         didSet {
@@ -345,6 +349,10 @@ final class MetalSurface: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         updateDrawableSize()
+        // P1（v0.3.8 R4）：把子视图真实尺寸变化通知外部（避免只依赖 SwiftUI updateUIView 时机）。
+        if bounds.width > 0.5, bounds.height > 0.5 {
+            onLayoutChange?(bounds, metalLayer.contentsScale)
+        }
     }
 
     // MARK: - Metal 资源装配

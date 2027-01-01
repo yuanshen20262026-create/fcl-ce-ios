@@ -58,6 +58,11 @@ struct GameSurfaceView: View {
     /// 启动结果/失败文案（失败必显示 `error.reason`）。
     @State private var launchStatusText: String = ""
 
+    // v0.3.8 R4 P1：承载 CAMetalLayer 的子视图实际像素尺寸（由 GameSurfaceHostingView 回传）。
+    /// 手势点→像素换算、`pushSize` 与 `LaunchService` 的 surface/screensize 全部以它为唯一尺寸来源。
+    @State private var surfacePixelWidth: Int = 0
+    @State private var surfacePixelHeight: Int = 0
+
     private let joystickRadius: CGFloat = 48
     /// 等待 CAMetalLayer 注册的最长轮询次数（每次 0.1 秒，合计约 1.5 秒）。
     private let surfacePollAttempts: Int = 15
@@ -148,11 +153,19 @@ struct GameSurfaceView: View {
         }
     }
 
-    /// P1-2（v0.3.8 R4）：手势坐标是「点」，surface 与 pushSize/pushCursor 用「物理像素」。
-    /// 换算倍率与 surface 尺寸计算（`UIScreen.main.scale`）一致，避免光标与窗口坐标系错位。
-    private var gesturePixelScale: Float {
-        let scale = UIScreen.main.scale
-        return Float(scale > 0 ? scale : 1)
+    /// v0.3.8 R4 P1（表面尺寸一致性）：手势坐标是「子视图局部坐标（点）」，
+    /// 而 `pushCursor` / `EGL surface` / GLFW window 用「子视图像素」。
+    /// 倍率取「原生桥注册的子视图像素宽 / 子视图点宽」，与 `pushSize` 同一尺寸来源；
+    /// 未拿到尺寸时回退屏幕 scale（子视图 contentScaleFactor 与之一致）。
+    private func gesturePixelScale(pointWidth: CGFloat) -> Float {
+        if surfacePixelWidth > 0, pointWidth > 0.5 {
+            let scale = CGFloat(surfacePixelWidth) / pointWidth
+            if scale > 0 {
+                return Float(scale)
+            }
+        }
+        let fallback = UIScreen.main.scale
+        return Float(fallback > 0 ? fallback : 1)
     }
 
     private var isLaunching: Bool {
@@ -180,7 +193,12 @@ struct GameSurfaceView: View {
             GameSurfaceHostingView(
                 rendererName: rendererName,
                 renderMode: .nativeBridgeGame,
-                telemetry: telemetry
+                telemetry: telemetry,
+                onSurfacePixelSizeChange: { width, height in
+                    // 主线程异步回调（Coordinator 内已 dispatch 到 main），仅尺寸变化时触发。
+                    surfacePixelWidth = width
+                    surfacePixelHeight = height
+                }
             )
             .frame(width: geometry.size.width, height: geometry.size.height)
             .cornerRadius(10)
@@ -188,23 +206,25 @@ struct GameSurfaceView: View {
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in
-                        // Amethyst CallbackBridge_nativeSendCursorPos 使用物理/逻辑像素坐标与相对增量。
+                        // 手势坐标是该子视图的局部坐标（点）→ 乘同一换算倍率得到表面像素。
+                        let scale = gesturePixelScale(pointWidth: geometry.size.width)
                         inputController.handle(.pointerMove(
-                            x: Float(value.location.x) * gesturePixelScale,
-                            y: Float(value.location.y) * gesturePixelScale
+                            x: Float(value.location.x) * scale,
+                            y: Float(value.location.y) * scale
                         ))
                     }
                     .onEnded { value in
+                        let scale = gesturePixelScale(pointWidth: geometry.size.width)
                         // 位移极小的手势视为轻点（破坏/放置），与拖动视角共用同一坐标。
                         if abs(value.translation.width) < 5 && abs(value.translation.height) < 5 {
                             inputController.handle(.pointerDown(
-                                x: Float(value.location.x) * gesturePixelScale,
-                                y: Float(value.location.y) * gesturePixelScale
+                                x: Float(value.location.x) * scale,
+                                y: Float(value.location.y) * scale
                             ))
                         }
                         inputController.handle(.pointerUp(
-                            x: Float(value.location.x) * gesturePixelScale,
-                            y: Float(value.location.y) * gesturePixelScale
+                            x: Float(value.location.x) * scale,
+                            y: Float(value.location.y) * scale
                         ))
                     }
             )
@@ -293,14 +313,14 @@ struct GameSurfaceView: View {
         bridgeStatus = status.displayText
         onSurfaceStatus?(status.displayText)
         inputController.attach()
-        let screen = UIScreen.main.bounds.size
-        let scale = UIScreen.main.scale
-        let rawW = max(2, Int(round(screen.width * scale)))
-        let rawH = max(2, Int(round(screen.height * scale)))
-        _ = NativeSurfaceRegistry.shared.pushSize(
-            width: rawW - (rawW % 2),
-            height: rawH - (rawH % 2)
-        )
+        // v0.3.8 R4 P1（表面尺寸一致性）：`pushSize` 必须与承载 CAMetalLayer 的子视图像素尺寸一致
+        // （`GameSurfaceHostingView` 已按子视图 bounds × scale 注册/推送）；这里不再用整屏像素覆盖，
+        // 拿不到注册尺寸时交给承载视图的布局回调同步。
+        if let size = NativeSurfaceRegistry.shared.registeredSurfaceSize {
+            _ = NativeSurfaceRegistry.shared.pushSize(width: size.width, height: size.height)
+        } else if surfacePixelWidth > 0, surfacePixelHeight > 0 {
+            _ = NativeSurfaceRegistry.shared.pushSize(width: surfacePixelWidth, height: surfacePixelHeight)
+        }
         beginLaunchIfNeeded()
     }
 

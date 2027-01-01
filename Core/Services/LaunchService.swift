@@ -409,13 +409,26 @@ final class LaunchService {
             ))
         }
 
-        // P1-2（v0.3.8 R4）：先算真实物理像素尺寸，供 cacio.managed.screensize 与 surface 共用。
-        let screen = UIScreen.main.bounds.size
-        let scale = UIScreen.main.scale
-        let rawW = max(2, Int(round(screen.width * scale)))
-        let rawH = max(2, Int(round(screen.height * scale)))
-        let surfaceWidth = rawW - (rawW % 2)
-        let surfaceHeight = rawH - (rawH % 2)
+        // v0.3.8 R4 P1（表面尺寸一致性）：surface 尺寸必须取自承载 CAMetalLayer 的子视图
+        // （`NativeSurfaceRegistry.registeredSurfaceSize`，由 GameSurfaceHostingView 注册/同步），
+        // 与 EGL surface / GLFW window / 手势像素同一坐标系；拿不到时才回退整屏像素并记录警告。
+        let surfaceWidth: Int
+        let surfaceHeight: Int
+        let usedFullScreenFallback: Bool
+        if let registered = NativeSurfaceRegistry.shared.registeredSurfaceSize,
+           registered.width > 0, registered.height > 0 {
+            surfaceWidth = registered.width - (registered.width % 2)
+            surfaceHeight = registered.height - (registered.height % 2)
+            usedFullScreenFallback = false
+        } else {
+            let screen = UIScreen.main.bounds.size
+            let scale = UIScreen.main.scale
+            let rawW = max(2, Int(round(screen.width * scale)))
+            let rawH = max(2, Int(round(screen.height * scale)))
+            surfaceWidth = rawW - (rawW % 2)
+            surfaceHeight = rawH - (rawH % 2)
+            usedFullScreenFallback = true
+        }
 
         var nativeArgs = assembleNativeArgs(
             profile: profile,
@@ -427,6 +440,11 @@ final class LaunchService {
         )
         // 账户名由所选账户注入程序参数 args[0]（不进日志）。
         nativeArgs.appArguments = [payload.username, profile.minecraftVersion]
+        if usedFullScreenFallback {
+            nativeArgs.warnings.append(
+                "未能读取承载视图表面尺寸，已回退整屏像素（EGL surface 与 GLFW window 可能尺寸不一致）；未真机验证，本版仍不能进游戏"
+            )
+        }
 
         let javaHome = nativeArgs.environment["FCLCE_JAVA_HOME"]
             ?? BundledJavaRuntimeCatalog.deploymentPlan(
