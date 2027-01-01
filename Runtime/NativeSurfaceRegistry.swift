@@ -204,6 +204,15 @@ final class NativeSurfaceRegistry {
         return currentSurface() != nil
     }
 
+    /// 给定 layer 是否就是 C 侧当前注册的表面（按指针身份比较，锁内由 C 侧原子读取）。
+    /// v0.3.8 R4 P2：多个 `GameSurfaceHostingView`（游戏页 + 自检卡）并存时，只有当前 layer
+    /// 允许更新表面尺寸，避免小尺寸自检卡改写已注册的 surface 尺寸。
+    func isCurrent(layer: CALayer) -> Bool {
+        guard load().isLoaded, let currentSurface = currentSurface else { return false }
+        let expected = Unmanaged.passUnretained(layer).toOpaque()
+        return currentSurface() == expected
+    }
+
     /// 同步物理像素尺寸。
     @discardableResult
     func setSurfaceSize(width: Int, height: Int) -> Bool {

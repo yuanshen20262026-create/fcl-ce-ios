@@ -108,8 +108,13 @@ struct GameSurfaceHostingView: UIViewRepresentable {
     /// 尺寸取自 `MetalSurface.bounds * contentsScale`（偶数化），与 `metalLayer.drawableSize` 对齐。
     private static func syncSurfaceSize(for surface: MetalSurface, coordinator: Coordinator) {
         guard surface.bounds.width > 0.5, surface.bounds.height > 0.5 else { return }
-        let (w, h) = evenDrawableSize(for: surface)
         let registry = NativeSurfaceRegistry.shared
+        // v0.3.8 R4 P2：若已有其它 layer 注册为当前表面（例如游戏页与自检卡同时挂载），
+        // 本视图不得改写当前 surface 尺寸 / pushSize / registeredSurfaceSize，直接放弃本次同步。
+        if registry.hasCurrentSurface, !registry.isCurrent(layer: surface.metalLayer) {
+            return
+        }
+        let (w, h) = evenDrawableSize(for: surface)
         if !coordinator.hasRegisteredCurrentLayer || !registry.hasCurrentSurface {
             let registered = registry.register(layer: surface.metalLayer, width: w, height: h)
             if registered {
