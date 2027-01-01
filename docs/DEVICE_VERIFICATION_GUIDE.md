@@ -28,11 +28,11 @@
 
 | 项目 | 值 |
 |---|---|
-| 文件 | **`FCL-CE-0.3.8.ipa`**（字节数/大小待填 · 校验值待填） |
-| SHA-256 | `68c8c1f2fec5d4ea13ea60a7e74ffad1a593195e04f067084a3aa1ff466b2618` |
+| 文件 | **`FCL-CE-0.3.8.ipa`**（232,645,749 字节） |
+| SHA-256 | `2febea95cc1b637d7dbcb9921f671e014dbf1ad3b4e01813699004a96474ee45` |
 | 版本 | `CFBundleShortVersionString = 0.3.8`，`CFBundleVersion = 41`，bundle id `com.fclce.ios` |
 | 下载地址 | Release：<https://github.com/yuanshen20262026-create/FCL-CE/releases/tag/v0.3.8> → Assets → **`FCL-CE-0.3.8.ipa`** |
-| 构建来源 | `yuanshen20262026-create/fcl-ce-ios` Actions run `52972796922`（提交 `3e6ee8d`） |
+| 构建来源 | `yuanshen20262026-create/fcl-ce-ios` Actions run `53064696519`（提交 `1ad693d`） |
 
 用 AirDrop / 「文件」App 把 `.ipa` 放到 iPhone「文件」里。
 
