@@ -222,7 +222,7 @@ jobs:
                       renderers_bytes += os.path.getsize(p)
           manifest = {
               "schemaVersion": 1,
-              "release": "v0.3.7-R3",
+              "release": "v0.3.8-R4",
               "note": "R1 完成 12 项资产随 IPA 内置；R2.1 起内置 JRE 进入 JNI/JLI 自检链路；R2.2 图形桥接入第一方 JNI 桥（7 库 dlopen/符号探测、MetalANGLE EGL 初始化探测、JVM 内 native→Java 输入回环自检）；R2.3 常驻 JVM 基础设施 + Amethyst 原生桥 libfclceamethyst.dylib + CAMetalLayer/EGL 上下文真实自检代码路径已接入（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib）；R3 补齐 patched Java 启动器/GLFW jar、AME_HOME/GAME_DIR/0600 账户文件与软链、Caciocavallo 预检、Swift 输入桥全链路与游戏启动 UI。全部代码就绪、未真机验证，本版仍不能进游戏。",
               "assets": entries,
               "renderersTotal": {"fileCount": renderers_files, "totalBytes": renderers_bytes},
@@ -454,6 +454,17 @@ jobs:
           fi
           rm -rf "$APP/Runtime"
           cp -R runtime-build/runtime "$APP/Runtime"
+
+          # v0.3.8 R4 P1-1：Java 端 Tools.DIR_BUNDLE = BUNDLE_PATH = app bundle 根，
+          # PojavLauncher 读 "$DIR_BUNDLE/log4j-rce-patch-1.12.xml"；XML 由 build-java-bridge.sh
+          # 拷到 Runtime/bridge/，这里再拷到 .app 根与 DIR_BUNDLE 对齐。
+          for l4j in log4j-rce-patch-1.12.xml log4j-rce-patch-1.7.xml; do
+            if [ ! -f "$APP/Runtime/bridge/$l4j" ]; then
+              echo "错误：缺少 Runtime/bridge/$l4j（build-java-bridge.sh 未拷入？）"
+              exit 1
+            fi
+            cp "$APP/Runtime/bridge/$l4j" "$APP/$l4j"
+          done
 
           # v0.3.4 R1 修复（v0.3.6 R2.2 仍适用，且下文 Mach-O 循环自动覆盖新增的
           # Runtime/bridge/libfclcebridge.dylib：chmod 755 在前、ldid -S 在后，无需额外操作）：
@@ -703,7 +714,7 @@ jobs:
           done
           echo "OK  libfclcebridge.dylib 导出符号齐全（10 个）"
 
-          echo "=== Amethyst 原生桥校验（v0.3.7 R2.3） ==="
+          echo "=== Amethyst 原生桥校验（v0.3.8 内 R2.3 资产） ==="
           AMETHYST_LIB="$RT/bridge/libfclceamethyst.dylib"
           if [ ! -f "$AMETHYST_LIB" ]; then
             echo "错误：缺少 Runtime/bridge/libfclceamethyst.dylib"
@@ -773,7 +784,7 @@ jobs:
           fi
           echo "OK  libfclceamethyst.dylib 存在，${AMETHYST_SIZE} 字节，架构 [${AMETHYST_ARCHS}]，导出符号/无 libglfw 依赖/rpath/GPL-3.0 全文齐全"
 
-          echo "=== patched Java 启动器 jar 校验（v0.3.7 R3） ==="
+          echo "=== patched Java 启动器 jar 校验（v0.3.8 R4） ==="
           for jar_rel in bridge/fclce-pojav-glfw.jar bridge/fclce-pojav-launcher.jar bridge/patchjna_agent.jar; do
             jar_path="$RT/$jar_rel"
             if [ ! -f "$jar_path" ]; then
@@ -786,6 +797,14 @@ jobs:
             fi
             echo "OK  $jar_rel 存在，$(wc -c < "$jar_path" | tr -d ' ') 字节"
           done
+          # v0.3.8 R4 P1-1：log4j 补丁 XML 必须位于 app 根（BUNDLE_PATH=DIR_BUNDLE）。
+          for l4j in log4j-rce-patch-1.12.xml log4j-rce-patch-1.7.xml; do
+            if [ ! -s "$APP/$l4j" ]; then
+              echo "错误：IPA 内缺少 $l4j（应在 app 根，对应 BUNDLE_PATH）"
+              exit 1
+            fi
+          done
+          echo "OK  log4j 补丁 XML 位于 app 根（BUNDLE_PATH）"
           for cacio_dir in bridge/libs_caciocavallo bridge/libs_caciocavallo17; do
             if [ -z "$(find "$RT/$cacio_dir" -maxdepth 1 -type f -name '*.jar' -print -quit 2>/dev/null)" ]; then
               echo "错误：缺少 $cacio_dir/*.jar"
@@ -879,7 +898,7 @@ jobs:
           echo "Runtime 总文件数：${TOTAL_FILES}"
           echo "Runtime 解压大小：${RUNTIME_SIZE}"
           echo "IPA（Payload）大小：${IPA_SIZE}"
-          echo "注意：v0.3.7 R3 常驻 JVM + Amethyst 原生桥 + patched Java 启动器/GLFW jar + AME_HOME/GAME_DIR/0600 账户协同 + Swift 输入桥与游戏启动 UI 代码路径已就绪（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib）；未真机验证，本版仍不能进游戏。"
+          echo "注意：v0.3.8 R4 常驻 JVM + Amethyst 原生桥 + patched Java 启动器/GLFW jar + AME_HOME/GAME_DIR/0600 账户协同 + Swift 输入桥与游戏启动 UI 代码路径已就绪（org.lwjgl.opengl.libname=libgl4es_114.dylib，patched GLFW + RegisterNatives 绕开 macOS libglfw.dylib）；未真机验证，本版仍不能进游戏。"
 
       - name: List export result
         run: ls -la build/ipa

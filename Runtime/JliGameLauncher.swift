@@ -46,7 +46,24 @@ struct GameJvmConfig {
             args.append(mainClass)
             args.append(contentsOf: appArguments)
         }
-        return args
+        // v0.3.8 R4 P2-2：同名 -Dkey 去重（保留最后一次出现，arguments 覆盖 baseline），
+        // 避免 argv 出现两条 -Djava.library.path（JVM 靠 last-wins 生效，语义不清）。
+        var deduped: [String] = []
+        var propertyIndex: [String: Int] = [:]
+        for arg in args {
+            if arg.hasPrefix("-D"), let equalsIndex = arg.firstIndex(of: "=") {
+                let key = String(arg[arg.startIndex..<equalsIndex])
+                if let existingIndex = propertyIndex[key] {
+                    deduped[existingIndex] = arg
+                    continue
+                }
+                propertyIndex[key] = deduped.count
+                deduped.append(arg)
+            } else {
+                deduped.append(arg)
+            }
+        }
+        return deduped
     }
 }
 
@@ -115,6 +132,10 @@ final class JliGameLauncher {
             }
             return
         }
+        // v0.3.8 R4 P1-1：Java 端 Tools.DIR_BUNDLE = getenv("BUNDLE_PATH")，未 setenv 时为空，
+        // 会让 1.16.5 的 log4j 配置路径变成 "null/log4j-rce-patch-1.12.xml"。
+        // NativeLaunchArguments.environment 里的 BUNDLE_PATH 从未写入进程环境，这里显式注入。
+        setenv("BUNDLE_PATH", Bundle.main.bundlePath, 1)
         guard NativeSurfaceRegistry.shared.prepareJvmEnvironment(
             javaHome: config.javaHome,
             ameHome: config.ameHome,

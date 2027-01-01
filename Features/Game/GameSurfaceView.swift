@@ -148,6 +148,13 @@ struct GameSurfaceView: View {
         }
     }
 
+    /// P1-2（v0.3.8 R4）：手势坐标是「点」，surface 与 pushSize/pushCursor 用「物理像素」。
+    /// 换算倍率与 surface 尺寸计算（`UIScreen.main.scale`）一致，避免光标与窗口坐标系错位。
+    private var gesturePixelScale: Float {
+        let scale = UIScreen.main.scale
+        return Float(scale > 0 ? scale : 1)
+    }
+
     private var isLaunching: Bool {
         switch launchPhase {
         case .waitingSurface, .launching:
@@ -183,21 +190,21 @@ struct GameSurfaceView: View {
                     .onChanged { value in
                         // Amethyst CallbackBridge_nativeSendCursorPos 使用物理/逻辑像素坐标与相对增量。
                         inputController.handle(.pointerMove(
-                            x: Float(value.location.x),
-                            y: Float(value.location.y)
+                            x: Float(value.location.x) * gesturePixelScale,
+                            y: Float(value.location.y) * gesturePixelScale
                         ))
                     }
                     .onEnded { value in
                         // 位移极小的手势视为轻点（破坏/放置），与拖动视角共用同一坐标。
                         if abs(value.translation.width) < 5 && abs(value.translation.height) < 5 {
                             inputController.handle(.pointerDown(
-                                x: Float(value.location.x),
-                                y: Float(value.location.y)
+                                x: Float(value.location.x) * gesturePixelScale,
+                                y: Float(value.location.y) * gesturePixelScale
                             ))
                         }
                         inputController.handle(.pointerUp(
-                            x: Float(value.location.x),
-                            y: Float(value.location.y)
+                            x: Float(value.location.x) * gesturePixelScale,
+                            y: Float(value.location.y) * gesturePixelScale
                         ))
                     }
             )
@@ -358,6 +365,26 @@ struct GameSurfaceView: View {
             launchStatusText = "启动失败：未找到版本描述 .minecraft/versions/\(profile.minecraftVersion)/\(versionJSON.lastPathComponent)，请重新导入 .minecraft（zip）或在「版本」页修正实例；未真机验证，本版仍不能进游戏"
             return
         }
+        // P1-3（v0.3.8 R4）：缺版本 jar / libraries / assets 时直接 fail-fast，不进 startGame。
+        let versionJar = layout.versionJarURL(profile.minecraftVersion)
+        guard FileManager.default.fileExists(atPath: versionJar.path) else {
+            launchPhase = .failed
+            launchStatusText = "启动失败：未找到版本客户端 .minecraft/versions/\(profile.minecraftVersion)/\(versionJar.lastPathComponent)，请在「版本」页重新安装该版本，或重新导入包含该 jar 的 .minecraft（zip）；未真机验证，本版仍不能进游戏"
+            return
+        }
+        guard FileManager.default.fileExists(atPath: layout.librariesDirectory.path) else {
+            launchPhase = .failed
+            launchStatusText = "启动失败：未找到 .minecraft/libraries/ 目录（依赖库缺失）；请重新导入含 libraries/ 的 .minecraft（zip）后再启动；未真机验证，本版仍不能进游戏"
+            return
+        }
+        let assetsIndexes = layout.assetsDirectory.appendingPathComponent("indexes", isDirectory: true)
+        let hasAssetsDirectory = FileManager.default.fileExists(atPath: layout.assetsDirectory.path)
+        let hasAssetsIndexes = FileManager.default.fileExists(atPath: assetsIndexes.path)
+        guard hasAssetsDirectory || hasAssetsIndexes else {
+            launchPhase = .failed
+            launchStatusText = "启动失败：未找到 .minecraft/assets/（或 assets/indexes/）资源目录；请重新导入含 assets/ 的 .minecraft（zip）后再启动；未真机验证，本版仍不能进游戏"
+            return
+        }
         launchPhase = .launching
         launchStatusText = "正在启动…（LaunchService.launch → RuntimeBridge.startGame → JLI_Launch）"
         Task {
@@ -365,7 +392,21 @@ struct GameSurfaceView: View {
                 profileId: context.profileId,
                 profiles: context.profiles,
                 options: context.options,
-                accountStore: context.accountStore
+                accountStore: context.accountStore,
+                onExit: { exitResult in
+                    // P1-3：常驻 JVM 退出如实回 UI（不再永远停在「正在启动」）。
+                    DispatchQueue.main.async {
+                        guard !self.launchCancelled else { return }
+                        switch exitResult {
+                        case .success(let code):
+                            self.launchPhase = .succeeded
+                            self.launchStatusText = "JVM 已退出（code=\(code)）；未真机验证，本版仍不能进游戏"
+                        case .failure(let error):
+                            self.launchPhase = .failed
+                            self.launchStatusText = "JVM 启动失败或异常退出：\(error.reason)"
+                        }
+                    }
+                }
             )
             let outcomeText: String
             let succeeded: Bool

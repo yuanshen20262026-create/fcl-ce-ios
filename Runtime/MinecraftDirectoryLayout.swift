@@ -297,12 +297,18 @@ extension MinecraftDirectoryLayout {
         renderer: String = "libgl4es_114.dylib",
         allocmemMB: Int = 1024,
         hasPatchJNAAgent: Bool = true,
-        caciocavallo: CaciocavalloPreflight? = nil
+        caciocavallo: CaciocavalloPreflight? = nil,
+        screenWidth: Int = 1280,
+        screenHeight: Int = 720
     ) -> NativeLaunchArguments {
         let ame = ameHome.path
         let game = minecraftRoot.path
         let nativesIOS = ameHome.appendingPathComponent("natives-ios", isDirectory: true).path
-        let libPath = "\(bridgeRoot.path):\(nativesIOS)"
+        // v0.3.8 R4 P2-2：java.library.path 追加 Runtime/renderers（覆盖 LWJGL 走 System.loadLibrary
+        // 找 gl4es 的情况；dlopen 仍靠主二进制 rpath 解析）。
+        let renderersPath = bridgeRoot.deletingLastPathComponent()
+            .appendingPathComponent("renderers", isDirectory: true).path
+        let libPath = "\(bridgeRoot.path):\(renderersPath):\(nativesIOS)"
         let glfwJar = bridgeRoot.appendingPathComponent("fclce-pojav-glfw.jar", isDirectory: false).path
         let launcherJar = bridgeRoot.appendingPathComponent("fclce-pojav-launcher.jar", isDirectory: false).path
         let agentJar = bridgeRoot.appendingPathComponent("patchjna_agent.jar", isDirectory: false).path
@@ -323,7 +329,8 @@ extension MinecraftDirectoryLayout {
             "-Djava.awt.headless=false",
             "-Dcacio.font.fontmanager=sun.awt.X11FontManager",
             "-Dcacio.font.fontscaler=sun.font.FreetypeFontScaler",
-            "-Dcacio.managed.screensize=1280x720",
+            // v0.3.8 R4 P1-2：改为真实物理像素尺寸（与 CAMetalLayer/光标同一坐标系）。
+            "-Dcacio.managed.screensize=\(max(1, screenWidth))x\(max(1, screenHeight))",
             "-Dswing.defaultlaf=javax.swing.plaf.metal.MetalLookAndFeel",
             "-XX:+UnlockExperimentalVMOptions",
             "-XX:+DisablePrimordialThreadGuardPages",

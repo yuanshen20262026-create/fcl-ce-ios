@@ -97,6 +97,17 @@ rm -rf "$STAGE" "$CLASSES"
 mkdir -p "$STAGE" "$CLASSES" "$OUT" "$BUILD_DIR"
 cp -R "$JAVA_APP/src/." "$STAGE/"
 
+# v0.3.8 R4 P1-1：log4j RCE 补丁配置（Java 端 Tools.DIR_BUNDLE 读 BUNDLE_PATH → app 根）。
+# 源文件已随仓库提交在 Tools/native-bridge/resources/，此处拷入 $OUT（打包阶段再拷到 .app 根）。
+for l4j in log4j-rce-patch-1.12.xml log4j-rce-patch-1.7.xml; do
+  L4J_SRC="$FCLCE_ROOT/Tools/native-bridge/resources/$l4j"
+  if [ ! -f "$L4J_SRC" ]; then
+    echo "错误：缺少 $L4J_SRC"
+    exit 1
+  fi
+  cp "$L4J_SRC" "$OUT/$l4j"
+done
+
 # 第一方 R3 源码补丁（幂等校验：找不到精确锚点即失败，绝不静默跳过）。
 python3 - "$STAGE" "$FCLCE_ROOT/Tools/native-bridge/java/fclce/launch/FclLaunchConfig.java" <<'PY'
 import os, sys
@@ -176,6 +187,15 @@ patch(
     "lwjgl/org/lwjgl/glfw/GLFW.java",
     "            System.load(System.getenv(\"BUNDLE_PATH\") + \"/AngelAuraAmethyst\");",
     "            System.loadLibrary(\"fclceamethyst\");",
+)
+
+# 5) P2-1（v0.3.8 R4）：Tools.preProcessLibraries 不再把 net.java.dev.jna:jna / org.ow2.asm:asm-all
+# 硬编码改写为 5.13.0 / 5.0.4 —— .minecraft 里若没有 5.13.0 jar，classpath 该项失效导致 JNA 缺失。
+# 改为保留原版本（保持 classpath 与版本 json 一致）。
+patch(
+    "launcher/net/kdt/pojavlaunch/Tools.java",
+    '            String[] version = libItem.name.split(":")[2].split("\\\\.");\n            if (libItem.name.startsWith("net.java.dev.jna:jna:")) {\n                // Special handling for LabyMod 1.8.9 and Forge 1.12.2(?)\n                // we have libjnidispatch 5.13.0 in Frameworks directory\n                if (Integer.parseInt(version[0]) >= 5 && Integer.parseInt(version[1]) >= 13) continue;\n                //System.out.println("Library " + libItem.name + " has been changed to version 5.13.0");\n                \ncreateLibraryInfo(libItem);\n                libItem.name = "net.java.dev.jna:jna:5.13.0";\n                libItem.downloads.artifact.path = "net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar";\n                libItem.downloads.artifact.url = "https://libraries.minecraft.net/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar";\n            } else if (libItem.name.startsWith("org.ow2.asm:asm-all:")) {\n                if(Integer.parseInt(version[0]) >= 5) continue;\n                //System.out.println("Library " + libItem.name + " has been changed to version 5.0.4");\n                createLibraryInfo(libItem);\n                libItem.name = "org.ow2.asm:asm-all:5.0.4";\n                libItem.url = null;\n                libItem.downloads.artifact.path = "org/ow2/asm/asm-all/5.0.4/asm-all-5.0.4.jar";\n                libItem.downloads.artifact.sha1 = "e6244859997b3d4237a552669279780876228909";\n                libItem.downloads.artifact.url = "https://repo1.maven.org/maven2/org/ow2/asm/asm-all/5.0.4/asm-all-5.0.4.jar";\n            }\n',
+    '            // FCL-CE P2-1：不再硬编码改写 jna / asm-all 版本（保持 .minecraft 实际依赖与 classpath 原样）。\n',
 )
 
 # 4) 放置第一方 FclLaunchConfig.java。
@@ -384,8 +404,9 @@ for entry in \
 done
 
 # 6) 输出 classpath 提示文件（供 CI 校验与启动参数参考）。
+# P3：不把 CI runner 绝对路径写进包内，改用相对 bundle 根的提示路径。
 cat > "$OUT/bridge-classpath.txt" <<EOF
-${OUT}/fclce-pojav-glfw.jar:${OUT}/fclce-pojav-launcher.jar
+Runtime/bridge/fclce-pojav-glfw.jar:Runtime/bridge/fclce-pojav-launcher.jar
 EOF
 
 file_size() {

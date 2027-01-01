@@ -326,7 +326,9 @@ final class LaunchService {
         profile: LauncherProfile,
         options: LaunchOptions,
         layout: MinecraftDirectoryLayout = .defaultLayout,
-        hasToken: Bool = false
+        hasToken: Bool = false,
+        screenWidth: Int = 1280,
+        screenHeight: Int = 720
     ) -> NativeLaunchArguments {
         let bridgeRoot = Bundle.main.bundleURL
             .appendingPathComponent("Runtime/bridge", isDirectory: true)
@@ -358,7 +360,9 @@ final class LaunchService {
             renderer: "libgl4es_114.dylib",
             allocmemMB: allocmem,
             hasPatchJNAAgent: true,
-            caciocavallo: cacio
+            caciocavallo: cacio,
+            screenWidth: screenWidth,
+            screenHeight: screenHeight
         )
         args.warnings.append(hasToken
             ? "真实令牌仅注入 0600 账户文件与 JVM 参数，绝不进日志；未真机验证，本版仍不能进游戏"
@@ -373,7 +377,8 @@ final class LaunchService {
         profileId: String,
         profiles: ProfileStore,
         options: LaunchOptions,
-        accountStore: AccountStore? = nil
+        accountStore: AccountStore? = nil,
+        onExit: ((Result<Int32, JliGameLaunchError>) -> Void)? = nil
     ) async -> Result<LaunchOutcome, FclError> {
         guard let profile = profiles.list().first(where: { $0.identifier == profileId }) else {
             return .failure(FclError.make("PROFILE_MISSING", "找不到所选实例"))
@@ -404,19 +409,25 @@ final class LaunchService {
             ))
         }
 
-        var nativeArgs = assembleNativeArgs(
-            profile: profile,
-            options: options,
-            layout: layout,
-            hasToken: account != nil
-        )
-        // 账户名由所选账户注入程序参数 args[0]（不进日志）。
-        nativeArgs.appArguments = [payload.username, profile.minecraftVersion]
-
+        // P1-2（v0.3.8 R4）：先算真实物理像素尺寸，供 cacio.managed.screensize 与 surface 共用。
         let screen = UIScreen.main.bounds.size
         let scale = UIScreen.main.scale
         let rawW = max(2, Int(round(screen.width * scale)))
         let rawH = max(2, Int(round(screen.height * scale)))
+        let surfaceWidth = rawW - (rawW % 2)
+        let surfaceHeight = rawH - (rawH % 2)
+
+        var nativeArgs = assembleNativeArgs(
+            profile: profile,
+            options: options,
+            layout: layout,
+            hasToken: account != nil,
+            screenWidth: surfaceWidth,
+            screenHeight: surfaceHeight
+        )
+        // 账户名由所选账户注入程序参数 args[0]（不进日志）。
+        nativeArgs.appArguments = [payload.username, profile.minecraftVersion]
+
         let javaHome = nativeArgs.environment["FCLCE_JAVA_HOME"]
             ?? BundledJavaRuntimeCatalog.deploymentPlan(
                 for: BundledJavaMajor(rawValue: options.javaMajorVersion ?? 8) ?? .java8
@@ -425,8 +436,9 @@ final class LaunchService {
         let result = RuntimeBridge.shared.startGame(
             javaHome: javaHome,
             arguments: nativeArgs,
-            surfaceWidth: rawW - (rawW % 2),
-            surfaceHeight: rawH - (rawH % 2)
+            surfaceWidth: surfaceWidth,
+            surfaceHeight: surfaceHeight,
+            onExit: onExit ?? { _ in }
         )
         switch result {
         case .success:

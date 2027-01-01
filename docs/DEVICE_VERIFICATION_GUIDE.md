@@ -1,13 +1,13 @@
-# FCL-CE iOS v0.3.7 真机验证手册（照着做）
+# FCL-CE iOS v0.3.8 真机验证手册（照着做）
 
 | 项目 | 值 |
 |---|---|
-| 适用版本 | **FCL-CE iOS v0.3.7（CFBundleVersion 39）**：R2.3 原生桥 + R3 启动链 |
+| 适用版本 | **FCL-CE iOS v0.3.8（CFBundleVersion 41）**：R2.3 原生桥 + R3 启动链 + R4 静态加固 |
 | 验证目标 | 把证据从「代码就绪、未真机验证」推进到「这台设备已验证」（依据 `docs/NATIVE_BRIDGE_PORT_PLAN.md` §6.3 门禁） |
 | 当前诚实口径 | **未真机验证，本版仍不能进游戏** —— 你按本手册全部通过之前，UI/文档/CHANGELOG 都不会改口径 |
-| 历史 | v0.3.6（R2.2）只能做库探测与 EGL 初始化自检；v0.3.7 才第一次有「启动游戏」入口 |
+| 历史 | v0.3.6（R2.2）只能做库探测与 EGL 初始化自检；v0.3.7 起第一次有「启动游戏」入口；v0.3.8（R4）做静态加固（BUNDLE_PATH/log4j、光标像素、JVM 退出回传、前置校验） |
 
-> 本手册里的按钮名、文案、输出前缀都来自 v0.3.7 实际代码（提交 `767de65` 及之前）。照着做，每步都有「期望看到什么」。
+> 本手册里的按钮名、文案、输出前缀都来自 v0.3.8 实际代码（提交 v0.3.8 及之前）。照着做，每步都有「期望看到什么」。
 
 ---
 
@@ -28,10 +28,10 @@
 
 | 项目 | 值 |
 |---|---|
-| 文件 | **`FCL-CE-0.3.7.ipa`**（232,636,750 字节 · 约 222 MB） |
+| 文件 | **`FCL-CE-0.3.8.ipa`**（字节数/大小待填 · 校验值待填） |
 | SHA-256 | `68c8c1f2fec5d4ea13ea60a7e74ffad1a593195e04f067084a3aa1ff466b2618` |
-| 版本 | `CFBundleShortVersionString = 0.3.7`，`CFBundleVersion = 39`，bundle id `com.fclce.ios` |
-| 下载地址 | Release：<https://github.com/yuanshen20262026-create/FCL-CE/releases/tag/v0.3.7> → Assets → **`FCL-CE-0.3.7.ipa`** |
+| 版本 | `CFBundleShortVersionString = 0.3.8`，`CFBundleVersion = 41`，bundle id `com.fclce.ios` |
+| 下载地址 | Release：<https://github.com/yuanshen20262026-create/FCL-CE/releases/tag/v0.3.8> → Assets → **`FCL-CE-0.3.8.ipa`** |
 | 构建来源 | `yuanshen20262026-create/fcl-ce-ios` Actions run `52972796922`（提交 `3e6ee8d`） |
 
 用 AirDrop / 「文件」App 把 `.ipa` 放到 iPhone「文件」里。
@@ -196,7 +196,7 @@ libraries：已检测到；assets：已检测到
 
 ```
 设备 / iOS：______________________    侧载方式：____________
-IPA：v0.3.7（39）  安装时间：____________
+IPA：v0.3.8（41）  安装时间：____________
 JIT：判定=________ isUsable=______ executableMemory=________________
 R2.3 EGL 自检原文：
   ______________________________________________________________
@@ -254,7 +254,7 @@ R2.3 EGL 自检原文：
 - 把第 6 节记录表 + 截图 + 两份日志发回；**全部通过后**才会：
   1. 把 `RuntimeBridge` 的 `status()` / `isGameRuntimeReady()` 从「未集成 / false」升级为该设备「已验证」；
   2. 在 `docs/ios-parity-checklist.md` 末尾追加变更记录；
-  3. 更新主仓库 `version_map.json` / `CHANGELOG.md` 的 v0.3.7 条目与发布说明。
+  3. 更新主仓库 `version_map.json` / `CHANGELOG.md` 的 v0.3.8 条目与发布说明。
 - 在任何一项通过之前，本版所有 UI 与文档继续保持「未真机验证，本版仍不能进游戏」。
 
 ---

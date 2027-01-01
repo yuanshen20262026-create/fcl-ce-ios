@@ -78,11 +78,14 @@ struct DiagnosticsExportView: View {
         Logging.note("已复制诊断报告（\(report.count) 字符）")
     }
 
-    /// 游戏日志尾部保留上限（512 KB）。
+    /// 游戏日志保留上限：文件 ≤ 512KB 整文件导出；更大时保留头部 256KB + 尾部 256KB
+    /// （P2-3，v0.3.8 R4：只留尾部会丢 JVM 启动期头部错误）。
     private static let maxGameLogBytes = 512 * 1024
+    private static let gameLogHalfBytes = 256 * 1024
 
     /// 导出 R3 常驻 JVM 的 stdout/stderr 脱敏日志 `latestlog.txt`（R3 排障出口）：
-    /// 读取 → 取尾部 ≤ 512KB（字节截断，容错解码）→ 二次 `Redaction.sanitize` → 原子写入
+    /// 读取（mappedIfSafe 避免整文件拷贝）→ ≤512KB 整文件，否则头 256KB + 尾 256KB →
+    /// `String(decoding:as:)` 容错解码 → 二次 `Redaction.sanitize` → 原子写入
     /// `Paths.cacheRoot/applogs-<stamp>.txt` → 打开系统分享面板；失败给明确中文原因。
     private func exportGameLog() {
         let source = Paths.applicationSupportRoot.appendingPathComponent("latestlog.txt")
@@ -91,18 +94,31 @@ struct DiagnosticsExportView: View {
             return
         }
         do {
-            let data = try Data(contentsOf: source)
-            let tail = Self.tailBytes(of: data, maxBytes: Self.maxGameLogBytes)
-            let truncated = tail.count < data.count
-            // 按字节截断可能切到多字节 UTF-8 开头，用容错解码避免崩溃。
-            let decoded = String(decoding: tail, as: UTF8.self)
-            let sanitized = Redaction.sanitize(decoded)
+            let data = try Data(contentsOf: source, options: .mappedIfSafe)
+            let totalBytes = data.count
+            let bodyText: String
+            let rangeNote: String
+            if totalBytes <= Self.maxGameLogBytes {
+                // 整文件导出。
+                bodyText = String(decoding: data, as: UTF8.self)
+                rangeNote = "说明：原文 \(totalBytes) 字节（完整导出）"
+            } else {
+                // 大文件：头部 256KB + 尾部 256KB，中间省略（按字节切分后各自容错解码）。
+                let head = data.prefix(Self.gameLogHalfBytes)
+                let tail = data.suffix(Self.gameLogHalfBytes)
+                let omitted = max(0, totalBytes - head.count - tail.count)
+                let headText = String(decoding: head, as: UTF8.self)
+                let tailText = String(decoding: tail, as: UTF8.self)
+                bodyText = headText
+                    + "\n…（中间省略 \(omitted) 字节，仅保留头部 \(head.count) + 尾部 \(tail.count) 字节）…\n"
+                    + tailText
+                rangeNote = "说明：原文 \(totalBytes) 字节，仅保留头部 \(head.count) + 尾部 \(tail.count) 字节（UTF-8 多字节字符可能被截断，已容错解码）"
+            }
+            let sanitized = Redaction.sanitize(bodyText)
             var lines: [String] = []
-            lines.append("=== FCL-CE 游戏日志 latestlog.txt（已脱敏，尾部截断可能） ===")
+            lines.append("=== FCL-CE 游戏日志 latestlog.txt（已脱敏，头部/尾部截断可能） ===")
             lines.append("版本：\(FeedbackBundleService.versionText)")
-            lines.append(truncated
-                ? "说明：原文 \(data.count) 字节，仅保留尾部 \(tail.count) 字节（UTF-8 多字节字符可能被截断，已容错解码）"
-                : "说明：原文 \(data.count) 字节（完整导出）")
+            lines.append(rangeNote)
             lines.append("--- 日志内容 ---")
             lines.append(sanitized)
             let payload = Data(lines.joined(separator: "\n").utf8)
@@ -112,15 +128,10 @@ struct DiagnosticsExportView: View {
             feedback = "已生成游戏日志：\(target.lastPathComponent)（\(payload.count) 字节，已打开系统分享面板）"
             shareItems = [target]
             showShareSheet = true
-            Logging.note("游戏日志已导出并打开分享面板：\(target.lastPathComponent)（\(payload.count) 字节，截断=\(truncated)）")
+            Logging.note("游戏日志已导出并打开分享面板：\(target.lastPathComponent)（\(payload.count) 字节）")
         } catch {
             feedback = "导出失败：\(error.localizedDescription)"
         }
     }
 
-    /// 取字节尾部（不切字符串，交给 `String(decoding:as:)` 容错解码）。
-    private static func tailBytes(of data: Data, maxBytes: Int) -> Data {
-        guard maxBytes > 0, data.count > maxBytes else { return data }
-        return data.suffix(maxBytes)
-    }
 }
