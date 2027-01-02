@@ -151,7 +151,7 @@ enum VersionFilterEngine {
     static func isAprilFools(id: String) -> Bool {
         if knownAprilFoolsIDs.contains(id) { return true }
         let lower = id.lowercased()
-        if lower.hasSuffix("_a_or_b") { return true }
+        if lower.hasSuffix("a_or_b") { return true }
         if lower.contains("oneblockatatime") { return true }
         if lower.contains("craftmine") { return true }
         if lower.contains("infinite") { return true }
