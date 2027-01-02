@@ -2,9 +2,9 @@
 
 - 审查人：严过关（Yan）· QA 工程师
 - 报告日期：2027-01-02
-- 对象：工程师寇豆码交付的 v0.4.0「全量对齐安卓版」，提交 `273592f`（基于 `8d52812`，远端 `yuanshen20262026-create/fcl-ce-ios` 分支 `master`）
-- 云端 CI：`build-ios.yml` / `workflow_dispatch` / run `53266931653` / job `164958438102`（`macos-15`）
-- 结论：**Round 1 失败，智能路由 = Engineer（源码 Bug）**。未产出 IPA，未做真机验证，**本版仍不能进游戏**。
+- 对象：工程师寇豆码交付的 v0.4.0「全量对齐安卓版」，提交 `273592f`（基于 `8d52812`，远端 `yuanshen20262026-create/fcl-ce-ios` 分支 `master`）；Round 1 缺陷修复提交 `cbafa8c` / `7e5fb1f`（Round 2 回归对象，`7e5fb1f` 即 CI 实际 checkout 的 head）
+- 云端 CI：`build-ios.yml` / `workflow_dispatch` / Round 1 run `53266931653`（job `164958438102`）｜Round 2 run `53268347661`（job `164962921170`），`macos-15`
+- 结论：**Round 2 回归仍失败，最终路由 = Engineer（源码编译阻断 Bug）**。Round 1 指出的断言缺陷已确认修复（`SUMMARY 断言 88 项，失败 0 项`），但 `xcodebuild archive` 因 `Features/Accounts/MicrosoftLoginView.swift:103` 字符串字面量跨行中断而以退出码 65 中止；**未产出 IPA，未做真机验证，本版仍不能进游戏**。
 
 ---
 
@@ -79,16 +79,16 @@
 
 ## 4. IPA 校验值
 
-**本轮无 IPA 产物**（CI 在首个 `Protocol loopback self-test` 步骤即失败）。因此以下项目在 Round 1 **不可校验**，待工程师修复后 Round 2 补验：
+**Round 1 与 Round 2 均无 IPA 产物**：Round 1 在首个 `Protocol loopback self-test` 步骤失败；Round 2 该步骤已通过，但第 12 步 `Build and archive (unsigned)` 编译失败（退出码 65），后续 4 步（`Package unsigned IPA with ldid` / `Verify embedded runtime in IPA payload` / `List export result` / `Upload IPA artifact`）全部 `skipped`。因此以下项目两轮均**不可校验**：
 
 | 项目 | 状态 |
 |---|---|
-| `/workspace/FCL-CE-0.4.0.ipa` | 未生成 |
-| 文件大小 / SHA-256 | 待 Round 2 |
-| zip 结构（`Payload/FCL-CE.app`） | 待 Round 2 |
-| `Info.plist` 0.4.0 / build 45 | 仅核对仓库 `App/Info.plist`，包内未校验 |
-| 签名信息（ldid ad-hoc / entitlements） | 待 Round 2 |
-| CI 打包后断言（JRE/LWJGL/渲染器/Mach-O arm64/LC_RPATH 等） | 待 Round 2 |
+| `/workspace/FCL-CE-0.4.0.ipa` | 未生成（两轮均无 artifact） |
+| 文件大小 / SHA-256 | 无法计算 |
+| zip 结构（`Payload/FCL-CE.app`） | 待 Round 3 |
+| `Info.plist` 0.4.0 / build 45 | 仅核对仓库 `App/Info.plist`（静态），包内未校验 |
+| 签名信息（ldid ad-hoc / entitlements） | 待 Round 3 |
+| CI 打包后断言（JRE/LWJGL/渲染器/Mach-O arm64/LC_RPATH 等） | 待 Round 3（该步骤本轮未执行） |
 
 ---
 
@@ -112,6 +112,69 @@
 | 轮次 | 动作 | 结果 | 路由 |
 |---|---|---|---|
 | Round 1 | 43 文件逐文件静态审查 + 推送 `273592f` + 触发云端 CI `53266931653` | `swiftc` 编译通过；88 项断言失败 1 项；后续 12 步未执行 | **Engineer**（`VersionCatalog.swift:154` 源码 Bug + 设计文档同源笔误） |
-| Round 2 | 待工程师修复后回归 | 待执行 | 待定 |
+| Round 2 | 工程师修复 `_a_or_b` → `a_or_b`（`cbafa8c` / `7e5fb1f`）后触发云端 CI `53268347661` 回归 | 88 项断言 **全通过**（20 回环 + 68 parity-selftest）；`Build and archive (unsigned)` **失败**（退出码 65，`MicrosoftLoginView.swift:103` 字符串字面量跨行）；IPA 步骤全部 `skipped`，无产物 | **Engineer**（`MicrosoftLoginView.swift:103-104` 编译阻断 Bug；已达 2 轮上限，不再自动回归） |
 
 > 纪律：QA 未修改任何源码或 CI 脚本，未修改任何安卓工程文件；所有判断基于实际执行的命令与云端日志。
+
+---
+
+## 7. Round 2 回归验证（云端 CI run `53268347661`）
+
+### 7.1 触发与前置核对
+
+- 远端 `master` head：`7e5fb1f`（`fix(iOS): 修正愚人节版本号后缀判定笔误 _a_or_b -> a_or_b`），本地文件与远端树一致（`git diff HEAD origin/master` 无输出）。
+- 修复落点复核（静态）：
+  - `Core/Models/VersionCatalog.swift:154` → `if lower.hasSuffix("a_or_b") { return true }`（SHA-256 `802e55e0…8236ae82d`）；
+  - `docs/ios-android-full-parity-design.md:342` → 规则文字已写为「后缀 `a_or_b`」（SHA-256 `b0a19d8b…cbcbe3af9`）。
+- 触发命令：`gh workflow run build-ios.yml --repo yuanshen20262026-create/fcl-ce-ios --ref master` → run **`53268347661`**（job `164962921170`，`macos-15`，2027-01-02T07:49:25Z 创建，07:51:54Z 结束，job 耗时 2m25s），head `7e5fb1f`。
+
+### 7.2 步骤结果（主步骤 16 条：11 通过 / 1 失败 / 4 跳过；另有 3 条 Post/Complete 步骤通过）
+
+| # | 步骤 | 结果 |
+|---|---|---|
+| 1–3 | Set up job / Checkout / Install XcodeGen | ✅ |
+| 4 | **Protocol loopback self-test** | ✅ **`SUMMARY 断言 88 项，失败 0 项` + `PROTOCOL TEST OK`** |
+| 5–11 | Fetch embedded runtime assets（12 项固定 SHA-256）/ Fetch Amethyst（commit `f98c4133…`）/ JNI 桥（R2.2）/ Amethyst 原生桥（R2.3）/ Setup JDK 8 / patched Java launchers（R3）/ Generate Xcode project | ✅ |
+| 12 | **Build and archive (unsigned)** | ❌ 退出码 65（`** ARCHIVE FAILED **`） |
+| 13–16 | Package unsigned IPA with ldid / Verify embedded runtime in IPA payload / List export result / Upload IPA artifact | ⏸ `skipped` |
+| 17 | Complete job（含 Post 步骤） | ✅（步骤本身成功） |
+
+### 7.3 断言结果（Round 1 缺陷已确认修复）
+
+- 断言总数 **88** = 协议/隧道/陶瓦回环 20 项 + `ParitySelfTest` 成功路径 68 项；日志 `PASS` 行计数 = 88，`SUMMARY  断言 88 项，失败 0 项`，退出码 0，`PROTOCOL TEST OK`。
+- Round 1 唯一失败断言「愚人节识别：规则命中（`a_or_b` 后缀 / oneblockatatime / craftmine / infinite / shareware）」本轮 **PASS**；`23w13a_or_b` 同形态版本号（`26w13a_or_b`）规则命中生效，5 个合取条件全部成立。
+- 其余与 v0.4.0 新增代码相关的断言均 PASS，含：设备码流程（`authorization_pending`/`slow_down`/`expired_token`/`access_denied`、间隔 +5s 上限 60s）、XSTS 33/38/35/27 人话映射与 401 无 XErr 兜底、外置登录（多角色 / 403 拒绝 / 204 有效 / `clientToken` 按账户生成）、8 个阶段文案、微软 5 + Minecraft 2 端点常量、侧边栏严格 6 项、8 页壳层、布局阈值 699/700、管理页无实例回退版本页提示。
+
+### 7.4 本轮失败根因（源码 Bug，非测试/CI 脚本）
+
+- 失败命令：`xcodebuild ... clean archive`（第 12 步），错误全部集中在同一文件：
+
+```
+Features/Accounts/MicrosoftLoginView.swift:103:18: error: unterminated string literal
+    Text("请在手机或电脑浏览器打开下面地址，输入上面的验证码：
+Features/Accounts/MicrosoftLoginView.swift:104:19: error: unterminated string literal
+\(verificationUri)")
+Features/Accounts/MicrosoftLoginView.swift:107:40: error: missing argument for parameter 'verbatim' in call
+    .textSelection(.enabled)        ← 由 Text 初始化失败级联产生
+```
+
+- 根因：`Text("请在手机或电脑浏览器打开下面地址，输入上面的验证码：` 在字符串字面量内部直接换行，Swift 单行字面量不允许跨行；下一行的 `\(verificationUri)")` 被解析成新语句，第 107 行的 `.textSelection(.enabled)` 随之失去接收者。
+- 该文件由 `273592f`（v0.4.0 提交）引入/修改 —— 属产品源码缺陷，**不是测试或 CI 脚本问题**，QA 不代改源码。
+- 全仓扫描（自定义 heuristic：逐行统计未转义双引号奇偶且排除 `"""` 与注释行）确认**全仓仅此 1 处**同类问题，其余 `error:` 行均为 0 条；剩余输出均为 warning（`DownloadMirrorService.swift:19` 未使用 `scheme`、`HongshiNodeService.swift:169` / `LocalPortProbe.swift:61` `OneShotGate` 非 Sendable 捕获、`LaunchService.swift:424-425` Swift 6 `async` 属性告警、`MultiplayerService.swift:27/30/33` 捕获变量并发告警），均不阻断编译。
+- **建议修复（转工程师）**：`MicrosoftLoginView.swift:103-104` 合并为单行
+  `Text("请在手机或电脑浏览器打开下面地址，输入上面的验证码：\(verificationUri)")`，
+  或改用 `"""` 多行字面量；第 107 行无需改动（级联错误）。修复后需再跑一轮 CI 才能验证 `xcodebuild` / IPA 打包 / 打包后断言（本轮 4 个 IPA 步骤从未执行）。
+
+### 7.5 Round 2 未验证 / 遗留清单（Known Issues）
+
+1. **编译**：`xcodebuild archive` 未通过，全工程（SwiftUI 视图 / App target）编译状态**仍未被证明**；第 103 行修复后是否还有其它编译错误需下一轮 CI 确认。
+2. **打包与包内断言**：`Package unsigned IPA with ldid`（ldid ad-hoc + entitlements、Runtime Mach-O chmod 755 / 签名）与 `Verify embedded runtime in IPA payload`（4 套 JRE `JAVA_VERSION`+`libjvm`/`libjli`、3 套 LWJGL、5 类渲染器、全量 Mach-O arm64/无 x86_64、LC_RPATH、Lucida 剔除等）本轮**未执行**。
+3. **IPA 产物**：`/workspace/FCL-CE-0.4.0.ipa` 仍未生成，大小 / SHA-256 / zip 结构 / 包内 `Info.plist`（0.4.0 / build 45）/ 签名均未校验。
+4. **非阻断遗留（承 Round 1）**：`docs/ios-parity-checklist.md` A-05「校验 64×64 / 64×32」与 `SkinPreviewService.saveLocalSkin` 实际未限尺寸的文案不一致，仍未统一。
+5. **真机验证项**：§5 第 1–8 项全部未验证，本轮无任何真机/模拟器执行。
+
+### 7.6 Round 2 路由判定
+
+- **最终路由：Engineer**（源码编译阻断 Bug）。
+- 判定依据：断言侧 88/88 全通过，测试与 CI 脚本自身无误；失败点为产品源码 `Features/Accounts/MicrosoftLoginView.swift:103-104` 的字面量写法，属实现错误而非断言错误，QA 按纪律不代改源码。
+- 轮次控制：已用满 2 轮上限（Round 1 → Engineer 修复 → Round 2 回归仍失败），按纪律**不再自动进入 Round 3**；待工程师修复后由主理人重新派发一轮回归（Round 3 需重新验证编译 + 打包 + 打包后断言 + IPA 校验）。
