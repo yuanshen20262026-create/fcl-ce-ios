@@ -4,7 +4,9 @@
 - 报告日期：2027-01-02
 - 对象：工程师寇豆码交付的 v0.4.0「全量对齐安卓版」，提交 `273592f`（基于 `8d52812`，远端 `yuanshen20262026-create/fcl-ce-ios` 分支 `master`）；Round 1 缺陷修复提交 `cbafa8c` / `7e5fb1f`（Round 2 回归对象，`7e5fb1f` 即 CI 实际 checkout 的 head）
 - 云端 CI：`build-ios.yml` / `workflow_dispatch` / Round 1 run `53266931653`（job `164958438102`）｜Round 2 run `53268347661`（job `164962921170`），`macos-15`
-- 结论：**Round 2 回归仍失败，最终路由 = Engineer（源码编译阻断 Bug）**。Round 1 指出的断言缺陷已确认修复（`SUMMARY 断言 88 项，失败 0 项`），但 `xcodebuild archive` 因 `Features/Accounts/MicrosoftLoginView.swift:103` 字符串字面量跨行中断而以退出码 65 中止；**未产出 IPA，未做真机验证，本版仍不能进游戏**。
+- 结论：**Round 3 最终验收通过，最终路由 = NoOne（见 §8）**。Round 1 的断言缺陷（`VersionCatalog.swift:154`）与 Round 2 的编译阻断缺陷（`MicrosoftLoginView.swift:103-104`）均已由工程师修复；云端 CI run `53268909372`（4m54s）16 条主步骤全部通过、断言 `88/88` 失败 0，最终 IPA `/workspace/FCL-CE-0.4.0.ipa` 的大小 / SHA-256 / 包内 `Info.plist` 均已复核。**未做真机验证，本版仍不能进游戏**（`RuntimeBridge.start()` 恒失败）。
+
+> 修订记录：本报告 §1–§7 为 Round 1 / Round 2 的阶段性记录（结论「路由 Engineer」），其中的失败结论已被 §8「最终验收（Round 3 / 通过）」取代。
 
 ---
 
@@ -178,3 +180,68 @@ Features/Accounts/MicrosoftLoginView.swift:107:40: error: missing argument for p
 - **最终路由：Engineer**（源码编译阻断 Bug）。
 - 判定依据：断言侧 88/88 全通过，测试与 CI 脚本自身无误；失败点为产品源码 `Features/Accounts/MicrosoftLoginView.swift:103-104` 的字面量写法，属实现错误而非断言错误，QA 按纪律不代改源码。
 - 轮次控制：已用满 2 轮上限（Round 1 → Engineer 修复 → Round 2 回归仍失败），按纪律**不再自动进入 Round 3**；待工程师修复后由主理人重新派发一轮回归（Round 3 需重新验证编译 + 打包 + 打包后断言 + IPA 校验）。
+
+---
+
+## 8. 最终验收（Round 3 / 通过）
+
+> 本节为最终结论，**取代 §7.6 的 Round 2 路由判定（Engineer）**；Round 2 结论仅作为当时的阶段性记录保留。
+
+### 8.1 触发与前置核对
+
+- Round 2 唯一阻断缺陷已修复：`Features/Accounts/MicrosoftLoginView.swift:103-104` 的字面量跨行改为单行 `Text("请在手机或电脑浏览器打开下面地址，输入上面的验证码：\(verificationUri)")`，第 107 行 `.textSelection(.enabled)` 未改动（级联错误随之消失）。
+- 远端 `master` head：`8df4f9b`（`fix(iOS): 修复 MicrosoftLoginView 字符串字面量换行导致的编译错误`），主理人与 QA 各自核对一致。
+- 云端 CI：`build-ios.yml` / `workflow_dispatch` → run **`53268909372`**（第 68 次运行，`macos-15`，2027-01-02T07:55:09Z 创建、08:00:11Z 更新，**总耗时 4m54s**，`conclusion=success`），head `8df4f9b`。
+
+### 8.2 步骤结果与断言结果
+
+| # | 步骤 | 结果 |
+|---|---|---|
+| 1–3 | Set up job / Checkout / Install XcodeGen | ✅ |
+| 4 | **Protocol loopback self-test** | ✅ `SUMMARY  断言 88 项，失败 0 项` + `PROTOCOL TEST OK` |
+| 5–11 | Fetch embedded runtime assets（12 项固定 SHA-256）/ Fetch Amethyst（固定 commit + SHA-256）/ JNI 桥（R2.2）/ Amethyst 原生桥（R2.3）/ Setup JDK 8 / patched Java launchers（R3）/ Generate Xcode project | ✅ |
+| 12 | **Build and archive (unsigned)** | ✅（Round 2 在此中断，本轮通过） |
+| 13 | **Package unsigned IPA with ldid** | ✅ |
+| 14 | **Verify embedded runtime in IPA payload** | ✅ |
+| 15 | List export result | ✅ |
+| 16 | **Upload IPA artifact** | ✅ |
+| 17–19 | Post JDK 8 / Post Checkout / Complete job | ✅ |
+
+- **主步骤 16 条全部 success**（11 → 16 的 4 条 IPA 步骤在 Round 1/2 均为 `skipped`，本轮首次真正执行并通过）。
+- **断言结果**：日志 `PASS` 行计数 **88**，`SUMMARY  断言 88 项，失败 0 项`，`PROTOCOL TEST OK`。构成仍为 协议/隧道/陶瓦回环 **20** + `ParitySelfTest` **68**；Round 1 唯一失败项（愚人节规则命中）与 Round 2 修复项（`a_or_b` 后缀判定）本轮持续 PASS，无回归。
+
+### 8.3 IPA 校验值（主理人下载产物 + QA 独立复核）
+
+| 项目 | 值 | 核对 |
+|---|---|---|
+| 路径 | `/workspace/FCL-CE-0.4.0.ipa` | QA 实测存在 |
+| 字节数 | **232,998,245** | QA `ls -l` 一致 |
+| SHA-256 | **`a48f9e3ff4b76ad0b86457ac48ffa037f721901c1c8f95d9480bc1731a02f8c4`** | QA `sha256sum` 一致 |
+| zip 条目数 | **482** | QA `unzip -Z1` 计数一致 |
+| `Payload/FCL-CE.app/Info.plist` | `CFBundleShortVersionString=0.4.0`、`CFBundleVersion=45`、`MinimumOSVersion=15.0`、`CFBundleIdentifier=com.fclce.ios` | QA 从包内解出 plist 用 `plistlib` 逐项读取，四项全部一致 |
+| 内置 Runtime 文件数 | **453**（`Payload/FCL-CE.app/Runtime/**`） | QA 独立计数一致 |
+| 签名 | **ldid 无签名侧载包**：包内无 `_CodeSignature/CodeResources`（`unzip -Z1 \| grep -i _CodeSignature` 零命中），与历史 IPA 一致 | ✅ |
+| CI 打包后校验（步骤 14 日志摘要） | JRE 套数 4、渲染库顶层条目 7、Runtime Mach-O **177** 个、`libfclcebridge.dylib` 69,520 B、`libfclceamethyst.dylib` 95,376 B（`[arm64]`，导出符号 / 无 libglfw 依赖 / rpath / GPL-3.0 全文齐全）、主二进制含 `LC_RPATH @executable_path/Runtime/renderers`、`patchjna_agent.jar` 37,512 B 与 3 个 patched jar 齐全、`runtime-manifest.json` `nativeBridge` 段完整 | ✅ |
+
+### 8.4 仍未真机验证项（如实标注，不作为验收通过项）
+
+以下 8 项**全部未经真机 / 模拟器验证**（承 §5，本轮无任何真机执行）：
+
+1. 微软设备码真实登录（含浏览器确认、`authorization_pending`/`slow_down`/`expired_token`/`access_denied`）与 `refresh_token` 全链路、XSTS `XErr` 33/38/35/27 真实响应与 401 兜底。
+2. 外置 authlib-injector 真实服务器的 `authenticate`/`refresh`/`validate` 与多角色选择落库。
+3. 版本清单 官方 → BMCL → 磁盘缓存 三级回退的真实网络行为、真实版本 JSON 下载与父版本继承链、jar/库存放落盘校验。
+4. Keychain 双令牌（`accessToken` + `refreshToken`）在无签名侧载环境下的降级路径及旧存档迁移。
+5. SceneKit 皮肤纹理加载、Steve/Alex 几何与「占位」切换的真机渲染、`.fileImporter` 选图与文件访问权限。
+6. 三栏（≥700pt）/ iPhone 竖屏折叠卡片条在 iPad 与 iPhone 各尺寸的实际布局与切页动画。
+7. `.minecraft` zip 导入、公告隐藏持久化、控制器布局/分享、红石/陶瓦联机真实公网连通与 Minecraft 客户端加入。
+8. **游戏运行时**：`RuntimeBridge.start()` 仍恒失败、`status()` 仍恒 `.notIntegrated`、`isGameRuntimeReady()` 仍恒 `false`；JIT / JNI 桥 / MetalANGLE / 输入注入均未在真机验证 —— **本版仍不能进游戏**。App Store 签名链路与真机 `xcrun devicectl` 安装同样未验证（当前产物为 ldid 无签名侧载包）。
+
+### 8.5 Round 3 最终路由判定
+
+- **最终路由：NoOne（全部测试通过，无需再改源码或测试）**。
+- 判定依据：断言 88/88 全通过、`xcodebuild archive` 与 IPA 打包/包内校验/上传全部成功、最终 IPA 的大小 / SHA-256 / 结构 / 包内 `Info.plist` / 签名形态全部经 QA 独立复核一致；Round 1（源码假阳性根因 `VersionCatalog.swift:154`）与 Round 2（源码编译阻断 `MicrosoftLoginView.swift:103-104`）两项缺陷均已修复且无回归。
+- 遗留（不阻断发布、不转 Engineer）：
+  1. §8.4 的 8 项真机/真服验证待有物理设备时执行；
+  2. `docs/ios-parity-checklist.md` A-05「校验 64×64 / 64×32」与 `SkinPreviewService.saveLocalSkin` 实际未限尺寸的**文案不一致**（承 Round 1，非阻断，建议后续统一文案或补尺寸校验）；
+  3. `RuntimeBridge.start()` 恒失败属**已知设计边界**，不在本版验收范围。
+- 纪律声明：本轮 QA 仅读取源码与校验产物，**未修改任何源码、CI 脚本或安卓工程文件**；所有数据均来自实际命令与云端日志。
