@@ -100,8 +100,7 @@ struct MicrosoftLoginPanel: View {
                 }
                 .buttonStyle(.bordered)
             }
-            Text("请在手机或电脑浏览器打开下面地址，输入上面的验证码：
-\(verificationUri)")
+            Text("请在手机或电脑浏览器打开下面地址，输入上面的验证码：\(verificationUri)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
