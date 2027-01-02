@@ -339,7 +339,7 @@ enum VersionFilterEngine {
 | `old_alpha` | `.oldAlpha` | `.old` |
 
 - 过滤判定：`tags ∩ filter` 非空即命中（四个勾选可任意叠加）。
-- 愚人节识别：`isAprilFools(id:)` = 已知集合命中 ∪ 规则命中。已知集合含 `15w14a`、`1.rv-pre1`、`3D Shareware v1.34`、`20w14infinite`、`22w13oneblockatatime`、`23w13a_or_b`、`24w14potato`、`25w14craftmine`；规则命中含后缀 `_a_or_b` 或包含 `oneblockatatime` / `craftmine` / `infinite` / `shareware`（大小写不敏感）。
+- 愚人节识别：`isAprilFools(id:)` = 已知集合命中 ∪ 规则命中。已知集合含 `15w14a`、`1.rv-pre1`、`3D Shareware v1.34`、`20w14infinite`、`22w13oneblockatatime`、`23w13a_or_b`、`24w14potato`、`25w14craftmine`；规则命中含后缀 `a_or_b` 或包含 `oneblockatatime` / `craftmine` / `infinite` / `shareware`（大小写不敏感）。
 - 搜索：`identifier.lowercased().contains(keyword)`，即时生效；空关键词不过滤。
 - 不设条数上限（`.prefix(100)` 删除）。
 
