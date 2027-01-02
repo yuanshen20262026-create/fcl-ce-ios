@@ -13,6 +13,8 @@ final class DownloadService {
         let destination: URL
         let expectedSha1: String?
         var categoryTag: String = ""
+        /// v0.4.0：镜像候选（同路径换主机），按顺序在主地址之后尝试。
+        var mirrorLocations: [URL] = []
     }
 
     /// 下载进度事件。
@@ -33,44 +35,30 @@ final class DownloadService {
 
     // MARK: - 目录拉取
 
-    /// 拉取 version_manifest.json 并按 filter 过滤（D-01/V-03）。
+    /// 拉取版本清单并按 filter 过滤（D-01/V-03）。
+    /// v0.4.0：清单逻辑已迁到 `VersionCatalogService`（官方 → BMCL → 磁盘缓存三级回退，不截断条目）。
+    /// 保留本签名只是为了不打断既有调用点，实现直接委托。
     func fetchCatalog(filter: String?) async -> Result<[GameVersionMeta], FclError> {
-        guard let url = URL(string: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json") else {
-            return .failure(FclError.make("CATALOG_URL_INVALID", "版本清单地址无效"))
-        }
-        do {
-            let (data, _) = try await session.data(from: url)
-            struct Draft: Decodable {
-                let versions: [VersionDraft]
-            }
-            struct VersionDraft: Decodable {
-                let id: String
-                let type: String?
-                let time: String?
-            }
-            let catalog = try JSONDecoder().decode(Draft.self, from: data)
+        let result = await VersionCatalogService.shared.loadCatalog(forceRefresh: false)
+        switch result {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let snapshot):
             let key = filter?.lowercased() ?? ""
-            let items = catalog.versions
-                .filter { key.isEmpty || $0.id.lowercased().contains(key) || ($0.type ?? "").contains(key) }
-                .prefix(100)
-                .map { version in
-                    GameVersionMeta(
-                        identifier: version.id,
-                        releaseChannel: version.type ?? "release",
-                        publishedAt: DateFormatting.parseISO8601(version.time ?? "") ?? Date(),
-                        libraryKeys: [],
-                        entryClassName: "",
-                        assetIndexId: ""
-                    )
-                }
-            return .success(items)
-        } catch {
-            return .failure(FclError.make(
-                "CATALOG_FETCH_FAILED",
-                "版本清单拉取失败：\(error.localizedDescription)",
-                underlying: error,
-                suggestion: "检查网络，或在设置中切换下载源"
-            ))
+            let entries = key.isEmpty
+                ? snapshot.entries
+                : snapshot.entries.filter { $0.identifier.lowercased().contains(key) }
+            let metas = entries.map { entry in
+                GameVersionMeta(
+                    identifier: entry.identifier,
+                    releaseChannel: entry.channel.rawValue,
+                    publishedAt: entry.publishedAt,
+                    libraryKeys: [],
+                    entryClassName: "",
+                    assetIndexId: ""
+                )
+            }
+            return .success(metas)
         }
     }
 
@@ -78,10 +66,14 @@ final class DownloadService {
 
     func enqueue(tasks: [TaskItem]) {
         let newTasks = tasks.map { item in
-            DownloadTask(
+            var candidates: [URL] = [item.remoteLocation]
+            for mirror in item.mirrorLocations where !candidates.contains(mirror) {
+                candidates.append(mirror)
+            }
+            return DownloadTask(
                 identifier: item.id,
                 displayName: item.displayName,
-                candidateLocations: [item.remoteLocation],
+                candidateLocations: candidates,
                 destination: item.destination,
                 expectedSha1: item.expectedSha1,
                 state: .pending,
@@ -165,12 +157,49 @@ final class DownloadService {
     }
 
     private func execute(_ task: DownloadTask) async {
-        guard let remote = task.candidateLocations.first else {
+        guard !task.candidateLocations.isEmpty else {
             emit(.failed(task.id, FclError.make("NO_CANDIDATE", "任务 \(task.displayName) 没有可用下载地址")))
             return
         }
         updateState(task.id, state: .running)
 
+        var lastError: FclError?
+        // 按候选顺序尝试（官方 → 镜像 / BMCL）：5xx 与网络错误换下一个候选，4xx 与校验失败直接终止。
+        for remote in task.candidateLocations {
+            if isCancelled(task.id) { return }
+            switch await attempt(task, remote: remote) {
+            case .success:
+                updateState(task.id, state: .completed)
+                emit(.verified(task.id))
+                return
+            case .cancelled:
+                return
+            case .fatal(let error):
+                updateState(task.id, state: .failed)
+                emit(.failed(task.id, error))
+                return
+            case .retryable(let error):
+                lastError = error
+            }
+        }
+        updateState(task.id, state: .failed)
+        emit(.failed(task.id, lastError ?? FclError.make(
+            "DOWNLOAD_FAILED",
+            "\(task.displayName) 下载失败：所有候选地址均不可用",
+            cancellable: true,
+            suggestion: "请检查网络后重试"
+        )))
+    }
+
+    /// 单次下载尝试结果。
+    private enum AttemptResult {
+        case success
+        case cancelled
+        case fatal(FclError)
+        case retryable(FclError)
+    }
+
+    private func attempt(_ task: DownloadTask, remote: URL) async -> AttemptResult {
         // 断点续传：若目标已存在，用其大小作为 Range 起点。
         var request = URLRequest(url: remote)
         var resumeOffset: Int64 = 0
@@ -183,10 +212,16 @@ final class DownloadService {
 
         do {
             let (data, response) = try await perform(request, id: task.id)
-            if isCancelled(task.id) { return }
+            if isCancelled(task.id) { return .cancelled }
             let http = response as? HTTPURLResponse
-            guard http?.statusCode == 200 || http?.statusCode == 206 else {
-                throw FclError.make("HTTP_ERROR", "HTTP \(http?.statusCode ?? -1)")
+            let statusCode = http?.statusCode ?? -1
+            guard statusCode == 200 || statusCode == 206 else {
+                let error = FclError.make("HTTP_ERROR", "HTTP \(statusCode)")
+                // 4xx（除 408 / 429）属于业务拒绝，换镜像也无意义；5xx 视为可换源重试。
+                if statusCode >= 400 && statusCode < 500 && statusCode != 408 && statusCode != 429 {
+                    return .fatal(error)
+                }
+                return .retryable(error)
             }
 
             var combined = Data()
@@ -200,27 +235,23 @@ final class DownloadService {
             if let expected = task.expectedSha1, !expected.isEmpty {
                 let actual = Hashing.sha1Hex(of: combined)
                 guard actual.lowercased() == expected.lowercased() else {
-                    updateState(task.id, state: .failed)
-                    emit(.failed(task.id, FclError.make(
+                    return .fatal(FclError.make(
                         "SHA1_MISMATCH",
                         "\(task.displayName) 校验失败（期望 \(expected)，实际 \(actual)）",
                         suggestion: "删除缓存文件后重试"
-                    )))
-                    return
+                    ))
                 }
             }
             try AtomicFile.write(combined, to: task.destination)
-            updateState(task.id, state: .completed)
-            emit(.verified(task.id))
+            return .success
         } catch {
-            if isCancelled(task.id) { return }
-            updateState(task.id, state: .failed)
-            emit(.failed(task.id, FclError.make(
+            if isCancelled(task.id) { return .cancelled }
+            return .retryable(FclError.make(
                 "DOWNLOAD_FAILED",
                 "\(task.displayName) 下载失败：\(error.localizedDescription)",
                 underlying: error,
                 cancellable: true
-            )))
+            ))
         }
     }
 

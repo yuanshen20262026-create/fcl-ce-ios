@@ -28,6 +28,10 @@ jobs:
             Core/Services/HongshiWireProtocol.swift \
             Core/Services/HongshiTunnelEngine.swift \
             Core/Services/TerracottaRoomCode.swift \
+            Core/Models/VersionCatalog.swift \
+            Core/Services/AuthProtocol.swift \
+            Core/Models/ShellModels.swift \
+            Tools/protocol-test/parity-selftest.swift \
             Tools/protocol-test/main.swift
           ./build/protocol-test Tools/protocol-test/mock_relay.py
 

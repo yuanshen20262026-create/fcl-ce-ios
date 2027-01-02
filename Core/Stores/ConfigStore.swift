@@ -60,6 +60,31 @@ final class ConfigStore: ObservableObject {
         try save(next)
     }
 
+    /// 局部更新微软登录 Client ID（v0.4.0：用户自备，只存本机 config.json）。
+    func updateMicrosoftClientId(_ clientId: String) throws {
+        var next = configuration
+        let trimmed = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.microsoftClientId = trimmed.isEmpty ? nil : trimmed
+        try save(next)
+    }
+
+    /// 局部更新「启动页公告是否隐藏」（v0.4.0）。
+    func updateHideAnnouncement(_ hidden: Bool) throws {
+        var next = configuration
+        next.hideAnnouncement = hidden
+        try save(next)
+    }
+
+    /// 当前配置的微软 Client ID（缺省为空串）。
+    var microsoftClientId: String {
+        configuration.microsoftClientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// 启动页公告是否已隐藏（缺省不隐藏）。
+    var isAnnouncementHidden: Bool {
+        configuration.hideAnnouncement ?? false
+    }
+
     /// 第三方多人联机（陶瓦）开关当前值（缺省关闭）。
     var isThirdPartyMultiplayerEnabled: Bool {
         configuration.thirdPartyMultiplayerEnabled ?? false

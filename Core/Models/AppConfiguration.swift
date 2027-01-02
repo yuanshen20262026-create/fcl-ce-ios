@@ -34,6 +34,12 @@ struct AppConfiguration: Codable, Hashable {
     /// 可选类型 → 旧 `config.json` 缺该字段时解码为 nil（不破坏既有配置）。
     var thirdPartyMultiplayerEnabled: Bool? = nil
 
+    /// v0.4.0：微软登录用 Client ID（**用户自备**，只存本机配置；包内不内嵌任何凭据）。
+    var microsoftClientId: String? = nil
+
+    /// v0.4.0：启动页公告是否已隐藏（隐藏后持久化，设置页可恢复）。
+    var hideAnnouncement: Bool? = nil
+
     static let standard = AppConfiguration(
         activeProfileIdentifier: nil,
         activeAccountIdentifier: nil,

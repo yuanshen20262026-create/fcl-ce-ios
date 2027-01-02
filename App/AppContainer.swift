@@ -51,6 +51,11 @@ final class AppContainer: ObservableObject {
     let layoutShareCodec = LayoutShareCodec.shared
     let skinPreviewService = SkinPreviewService.shared
 
+    // v0.4.0：版本清单（官方 → BMCL → 缓存三级回退）与微软正版登录（设备码 + 五段交换）
+    let versionCatalogService = VersionCatalogService.shared
+    let versionCatalogStore = VersionCatalogStore()
+    let microsoftAuthService = MicrosoftAuthService.shared
+
     init() {
         Logging.note("依赖装配容器已构造")
     }

@@ -1,6 +1,8 @@
 import SwiftUI
 
 /// 共享下载目录页（D-12/D-13）：各标签复用的搜索/分类/收藏列表。
+/// v0.4.0：**不再用示例数据充当「游戏」分类** —— 游戏分类直接走版本清单（`VersionCatalogListView`）；
+/// 其余分类保留既有示例条目并在界面明确标注「示例数据」，避免把演示数据当真实下载源。
 struct SharedCatalogView: View {
     @EnvironmentObject private var container: AppContainer
     let category: SourceCatalogService.Category
@@ -10,21 +12,15 @@ struct SharedCatalogView: View {
 
     private let catalog = SourceCatalogService()
 
-    private var allEntries: [SourceCatalogService.CatalogEntry] {
-        var entries = catalog.sampleEntries()
-        // 让收藏分组包含若干示例条目，便于展示分组切换。
-        if let index = entries.indices.first {
-            entries[index].isFavorite = true
-        }
-        return entries
-    }
-
-    private var visibleEntries: [SourceCatalogService.CatalogEntry] {
-        let target: SourceCatalogService.Category = onlyFavorites ? .favorites : category
-        return catalog.filter(entries: allEntries, category: target, keyword: keyword)
-    }
-
     var body: some View {
+        if category == .game {
+            VersionCatalogListView()
+        } else {
+            sampleCatalogBody
+        }
+    }
+
+    private var sampleCatalogBody: some View {
         VStack(spacing: 8) {
             HStack {
                 TextField("搜索 \(category.rawValue)", text: $keyword)
@@ -32,6 +28,17 @@ struct SharedCatalogView: View {
                 Toggle("仅收藏", isOn: $onlyFavorites)
                     .toggleStyle(.switch)
                     .labelsHidden()
+            }
+            .padding(.horizontal)
+
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                Text("当前为示例数据：该分类的真实聚合数据源属 P1，界面与入口已就位。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal)
 
@@ -68,5 +75,19 @@ struct SharedCatalogView: View {
             }
             .listStyle(.plain)
         }
+    }
+
+    private var allEntries: [SourceCatalogService.CatalogEntry] {
+        var entries = catalog.sampleEntries()
+        // 让收藏分组包含若干示例条目，便于展示分组切换。
+        if let index = entries.indices.first {
+            entries[index].isFavorite = true
+        }
+        return entries
+    }
+
+    private var visibleEntries: [SourceCatalogService.CatalogEntry] {
+        let target: SourceCatalogService.Category = onlyFavorites ? .favorites : category
+        return catalog.filter(entries: allEntries, category: target, keyword: keyword)
     }
 }

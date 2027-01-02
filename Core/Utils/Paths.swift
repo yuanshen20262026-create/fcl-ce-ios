@@ -31,6 +31,15 @@ enum Paths {
     static var snapshotsRoot: URL { applicationSupportRoot.appendingPathComponent("snapshots", isDirectory: true) }
     static var themesRoot: URL { applicationSupportRoot.appendingPathComponent("themes", isDirectory: true) }
     static var tempRoot: URL { applicationSupportRoot.appendingPathComponent("temp", isDirectory: true) }
+    /// v0.4.0：本地皮肤目录（`skins/<账户标识>.png`，仅用户本地提供的 PNG，不进包）。
+    static var skinsRoot: URL { applicationSupportRoot.appendingPathComponent("skins", isDirectory: true) }
+
+    /// 本地皮肤文件路径（按账户标识命名，扩展名固定 png）。
+    static func skinFileURL(accountId: String) -> URL {
+        let safe = accountId.replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+        return skinsRoot.appendingPathComponent("\(safe).png", isDirectory: false)
+    }
 
     /// 某个实例的 saves 目录。
     static func savesDirectory(profileId: String) -> URL {
@@ -80,7 +89,8 @@ enum Paths {
             backupsRoot,
             snapshotsRoot,
             themesRoot,
-            tempRoot
+            tempRoot,
+            skinsRoot
         ]
     }
 

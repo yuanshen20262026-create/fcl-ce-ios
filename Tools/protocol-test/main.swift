@@ -8,6 +8,10 @@ import Foundation
 //   Core/Services/HongshiWireProtocol.swift \
 //   Core/Services/HongshiTunnelEngine.swift \
 //   Core/Services/TerracottaRoomCode.swift \
+//   Core/Models/VersionCatalog.swift \
+//   Core/Services/AuthProtocol.swift \
+//   Core/Models/ShellModels.swift \
+//   Tools/protocol-test/parity-selftest.swift \
 //   Tools/protocol-test/main.swift
 // 运行：./build/protocol-test Tools/protocol-test/mock_relay.py
 
@@ -330,6 +334,11 @@ expect(
 print("INFO  事件摘要：\(finalEvents.suffix(8).joined(separator: " | "))")
 
 try? FileManager.default.removeItem(atPath: workDir)
+
+// v0.4.0「全量对齐安卓版」：追加版本清单 / 认证协议 / 壳层模型三块纯函数断言。
+let parity = ParitySelfTest.run()
+checks += parity.checks
+failures += parity.failures
 
 print("SUMMARY  断言 \(checks) 项，失败 \(failures) 项")
 if failures > 0 {
